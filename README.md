@@ -66,11 +66,15 @@ roslaunch final_project mujoco_imitation.launch camera_source:=0
 # Simulation, external camera streamed from Windows (second terminal)
 roslaunch final_project mujoco_imitation.launch camera_source:=win
 python.exe "$(wslpath -w vision/win_camera_sender.py)" 0 $(hostname -I | cut -d' ' -f1)
+# Simulation, phone camera on the same Wi-Fi (IP-camera app such as DroidCam; use the URL the app shows)
+roslaunch final_project mujoco_imitation.launch camera_source:=http://<phone-ip>:4747/video rotate:=90
 # Real robot; keep it suspended on first runs, unplug power to stop in an emergency
 roslaunch final_project real_imitation.launch camera_source:=0 imitate_legs:=true
 ```
 
-Useful arguments: `imitate_legs:=false` (arms only; the real-robot default), `balance_filter:=false`, `log_file:=<path>.npz`. Stand with your whole body in view for about a second before the robot starts following. Backspace in the MuJoCo window resets the simulated robot.
+Useful arguments: `imitate_legs:=false` (arms only; the real-robot default), `balance_filter:=false`, `log_file:=<path>.npz`, `rotate:=0|90|180|270` (rotate the camera image clockwise; a phone held upright usually needs 90 or 270).
+
+**Phone camera**: `camera_source` also accepts an `http://` or `rtsp://` stream URL. Only the newest frame is used, so latency does not build up, and the stream reconnects automatically. WSL can reach devices on the local network directly; campus Wi-Fi that isolates clients will block it, in which case use a phone hotspot or a home router. Stand with your whole body in view for about a second before the robot starts following. Backspace in the MuJoCo window resets the simulated robot.
 
 Offline check without camera or robot (simulation regression test of the center-of-mass filter):
 

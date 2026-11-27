@@ -18,6 +18,11 @@ Camera source (~camera_source):
                  (pass the WSL IP: via 127.0.0.1 wslrelay sometimes accepts
                  the connection without forwarding it, so no frames arrive)
                  The PC Cam is mounted upside down, so frames are rotated 180.
+  "http://...", "rtsp://..."
+                 a network camera, e.g. a phone IP-camera app on the same
+                 network (DroidCam: http://<phone-ip>:4747/video).
+~rotate (0/90/180/270, clockwise) turns the image; default 180 for "win",
+otherwise 0. A phone held upright usually needs 90 or 270.
 See ~/ws_mini/vision/human_pose.py for the full camera notes.
 """
 import os
@@ -31,6 +36,7 @@ from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 from balance_filter import BalanceFilter
 from pose_retarget import JOINT_NAMES, Retargeter
+from network_stream import NetworkStream
 from windows_stream import WindowsStream
 
 BaseOptions = mp.tasks.BaseOptions
@@ -44,6 +50,11 @@ CONNECTIONS = [
     (12, 24), (23, 24), (23, 25), (25, 27), (24, 26), (26, 28),
 ]
 BODY_POINTS = sorted({i for pair in CONNECTIONS for i in pair})
+
+
+# ~rotate value (degrees clockwise) -> cv2.rotate code
+ROTATIONS = {0: None, 90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180,
+             270: cv2.ROTATE_90_COUNTERCLOCKWISE}
 
 
 def open_camera(index):
@@ -124,7 +135,8 @@ def main():
         '~model_path', os.path.join(workspace, 'vision', 'pose_landmarker_full.task')))
     camera_source = str(rospy.get_param('~camera_source', '0'))
     use_windows_stream = camera_source == 'win'
-    rotate_180 = rospy.get_param('~rotate_180', use_windows_stream)
+    use_network_stream = camera_source.startswith(('http://', 'https://', 'rtsp://'))
+    rotation = ROTATIONS[int(rospy.get_param('~rotate', 180 if use_windows_stream else 0)) % 360]
     show_window = rospy.get_param('~show_window', True)
     # Trajectory duration per command; the sim interpolates toward each new goal
     goal_time = rospy.get_param('~goal_time', 0.1)
@@ -157,6 +169,8 @@ def main():
 
     if use_windows_stream:
         cap = WindowsStream(5600)
+    elif use_network_stream:
+        cap = NetworkStream(camera_source)
     else:
         cap = open_camera(int(camera_source))
     rospy.loginfo("pose_imitation: camera %s, model %s, legs %s, balance filter %s",
@@ -166,7 +180,7 @@ def main():
         start_time = time.perf_counter()
         while not rospy.is_shutdown():
             ret, frame = cap.read()
-            if not ret and use_windows_stream:
+            if not ret and (use_windows_stream or use_network_stream):
                 # Sender away or camera unplugged: keep waiting, robot holds its pose
                 if show_window and cv2.waitKey(1) & 0xFF == ord("q"):
                     break
@@ -175,8 +189,8 @@ def main():
                 rospy.logerr("Failed to read camera.\n%s", camera_hint(int(camera_source)))
                 break
             t_read = time.time()
-            if rotate_180:
-                frame = cv2.rotate(frame, cv2.ROTATE_180)
+            if rotation is not None:
+                frame = cv2.rotate(frame, rotation)
 
             rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)

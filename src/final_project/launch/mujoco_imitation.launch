@@ -1,7 +1,10 @@
 <launch>
   <!-- MuJoCo simulation + camera pose imitation (pose_imitation.py) -->
-  <!-- "0" = /dev/video0 (laptop camera via usbipd), "win" = external PC Cam via win_camera_sender.py -->
+  <!-- "0" = /dev/video0 (laptop camera via usbipd), "win" = external PC Cam via win_camera_sender.py,
+       "http://..."/"rtsp://..." = network camera such as a phone IP-camera app -->
   <arg name="camera_source" default="0"/>
+  <!-- Image rotation, degrees clockwise (0/90/180/270); phone held upright: 90 or 270 -->
+  <arg name="rotate" default="$(eval 180 if arg('camera_source') == 'win' else 0)"/>
   <arg name="imitate_legs" default="true"/>
   <!-- Center-of-mass safety filter on leg commands -->
   <arg name="balance_filter" default="true"/>
@@ -16,6 +19,7 @@
 
   <node name="pose_imitation" pkg="final_project" type="pose_imitation.py" output="screen">
     <param name="camera_source" value="$(arg camera_source)" type="str"/>
+    <param name="rotate" value="$(arg rotate)"/>
     <param name="imitate_legs" value="$(arg imitate_legs)"/>
     <param name="balance_filter" value="$(arg balance_filter)"/>
     <param name="model_path" value="$(arg model_path)"/>
