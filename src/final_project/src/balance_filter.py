@@ -17,10 +17,14 @@ Small foot height differences (below lift_enter) are treated as pose
 estimation jitter: the feet are leveled and the robot stays in double support,
 so noisy leg landmarks do not make it shift its weight back and forth.
 
-Squat depth is capped for legs on the ground: with the torso kept upright, a
-deep human-style squat puts the knee far in front of the hip, and the 0.39 Nm
-knee servo then cannot straighten the leg again (the robot tips backward while
-standing up). Simulation showed thigh flexion up to ~30 deg recovers.
+Squats are done the robot's way on legs that carry weight: with the torso kept
+upright, a human-style squat (thigh tilted far forward) puts the knee far in
+front of the hip and the 0.39 Nm knee servo cannot straighten the leg again.
+The part of the motion where both thigh and knee bend is redone with the thigh
+vertical and the bend in knee and ankle (knee under the hip, like the robot's
+own crouched stance): in simulation this squats ~5x deeper (torso -42 mm at a
+90 deg knee) and stands back up. Remaining thigh flexion (e.g. a leg placed
+forward with a straight knee) is still capped at ~30 deg, which recovers.
 
 Static only: assumes slow motion. Model data comes from
 config/mini_mass_model.json (tools/export_mass_model.py).
@@ -114,7 +118,8 @@ def polygon_margin(point, pts):
 class BalanceFilter:
     def __init__(self, model_path, contact_tol=0.003, lift_enter=0.010, lift_exit=0.005,
                  margin_double=0.010, margin_single=0.008,
-                 max_shift=(0.5, 0.3), shift_step=0.03, max_support_flex=0.52):
+                 max_shift=(0.5, 0.3), shift_step=0.03, max_support_flex=0.52,
+                 max_leg_step=0.10):
         self.model = MassModel(model_path)
         self.contact_tol = contact_tol      # foot counts as on the ground below this height
         self.lift_enter = lift_enter        # foot height that starts single support
@@ -123,6 +128,12 @@ class BalanceFilter:
         self.max_shift = np.array(max_shift)  # (roll, pitch) rad
         self.shift_step = shift_step          # rad per update
         self.max_support_flex = max_support_flex  # thigh flexion cap for loaded legs
+        # Loaded-leg joints change at most this much per update (rad), all joints of a leg
+        # scaled together: rising from a deep crouch in ~0.5 s outruns the servos (the
+        # ankle lags the knee), and knees pulled in from a wide squat in one frame (hip
+        # roll -25 -> -5 deg in a recorded session) throw the robot sideways
+        self.max_leg_step = max_leg_step
+        self.prev_out = None
         self.shift = np.zeros(2)
         self.stance = None  # None = double support, else 'l' / 'r'
         self.info = {}
@@ -167,20 +178,24 @@ class BalanceFilter:
         return q
 
     def cap_squat(self, q, legs):
-        """Scale thigh and knee of the given legs (same factor) so no thigh flexes
-        forward more than max_support_flex; ankle re-derived to keep soles flat."""
-        flex = {s: (-q[f'{s}_thigh_joint'] if s == 'r' else q[f'{s}_thigh_joint']) for s in legs}
-        worst = max(flex.values(), default=0.0)
-        if worst <= self.max_support_flex:
-            return q, 1.0
-        k = self.max_support_flex / worst
+        """Robot-style squat on the given (loaded) legs; ankle re-derived to keep
+        soles flat. Returns (q, ratio of the thigh flexion kept, 1.0 = unchanged)."""
         q = dict(q)
+        kept = 1.0
         for s in legs:
             hip, thigh, knee, ankle, _ = LEG_JOINTS[s]
-            q[thigh] *= k
-            q[knee] *= k
+            sign = -1.0 if s == 'r' else 1.0  # right leg flexes with negative thigh / positive knee
+            flex = sign * q[thigh]
+            bend = -sign * q[knee]
+            squat = max(0.0, min(flex, bend))       # thigh and knee both bent: a squat
+            new_flex = min(flex - squat, self.max_support_flex)
+            if new_flex == flex:
+                continue
+            q[thigh] = sign * new_flex
+            q[knee] = float(np.clip(-sign * bend, *LIMITS[knee]))
             q[ankle] = float(np.clip(q[thigh] + q[knee], *LIMITS[ankle]))
-        return q, k
+            kept = min(kept, new_flex / flex if flex > 0 else 1.0)
+        return q, kept
 
     def level_feet(self, q):
         """Lower the higher foot: blend its leg's pitch joints toward the mirrored
@@ -270,18 +285,24 @@ class BalanceFilter:
     def update(self, target):
         """target: joint dict from the retargeter. Returns a statically safe joint dict."""
         target = self._clip(target)
-        a = self.analyze(target)
-        target, squat_k = self.cap_squat(target, a['support'])
+        # Single support once a foot is clearly lifted; back to double only once it
+        # is down again, so jitter cannot toggle the mode. Judged on the human's pose,
+        # before the robot-style squat: in a deep squat the robot's foot height depends
+        # almost only on the knee, so an uneven human squat would read as a lifted foot
         a = self.analyze(target)
         dz = a['heights']['l'] - a['heights']['r']
-        # Single support once a foot is clearly lifted; back to double only once it
-        # is down again, so jitter cannot toggle the mode
         if self.stance is None and abs(dz) >= self.lift_enter:
             self.stance = 'r' if dz > 0 else 'l'
         elif self.stance is not None and abs(dz) < self.lift_exit:
             self.stance = None
-        if self.stance is None and abs(dz) >= self.contact_tol * 0.1:
-            target = self.level_feet(target)  # jitter: put both feet down
+        # Loaded legs: both in double support, the stance leg on one foot (deciding this
+        # per frame from foot heights flips a leg between squat styles)
+        loaded = 'lr' if self.stance is None else self.stance
+        target, squat_k = self.cap_squat(target, loaded)
+        if self.stance is None:
+            a = self.analyze(target)
+            if abs(a['heights']['l'] - a['heights']['r']) >= self.contact_tol * 0.1:
+                target = self.level_feet(target)  # jitter / uneven squat: both feet down
 
         if self.stance is not None:
             stance = self.stance
@@ -309,6 +330,18 @@ class BalanceFilter:
             base = self.apply_shift(DEFAULT_POSE, self.shift)
             legs_w = self._largest_safe(lambda w: self.blend_legs(q, base, w))
             q = self.blend_legs(q, base, legs_w)
+
+        loaded = 'lr' if self.stance is None else self.stance
+        if self.prev_out is not None:
+            q = dict(q)
+            for s in loaded:
+                names = LEG_JOINTS[s]
+                delta = np.array([q[n] - self.prev_out[n] for n in names])
+                worst = np.abs(delta).max()
+                if worst > self.max_leg_step:
+                    for n, d in zip(names, delta * (self.max_leg_step / worst)):
+                        q[n] = self.prev_out[n] + float(d)
+        self.prev_out = q
 
         final = self.analyze(q)
         self.info = dict(stance=self.stance or 'double', shift=self.shift.copy(),
