@@ -238,7 +238,12 @@ class Retargeter:
         if torso_ok:
             for limb in ARMS.values():
                 self._solve(limb, world, vis, R, None)
-            if self.imitate_legs:
+            # Both legs update together or not at all: holding only the leg that went
+            # out of view (e.g. while squatting) left one leg straight and the other
+            # deep, which the balance filter read as a lifted foot (recorded session:
+            # the robot stepped onto one leg mid-squat and fell)
+            leg_points = [i for limb in LEGS.values() for i in limb['landmarks']]
+            if self.imitate_legs and self._visible(vis, leg_points, image_xy):
                 for limb in LEGS.values():
                     self._solve(limb, world, vis, R, image_xy)
         cmd = self._smooth()
