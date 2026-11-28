@@ -26,6 +26,7 @@ otherwise 0. A phone held upright usually needs 90 or 270.
 See ~/ws_mini/vision/human_pose.py for the full camera notes.
 """
 import os
+import sys
 import time
 
 import cv2
@@ -33,6 +34,12 @@ import mediapipe as mp
 import numpy as np
 import rospy
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+
+# catkin_install_python runs this file through a relay in devel/lib.  Put the
+# real source directory on sys.path so its sibling modules remain importable.
+SOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
+if SOURCE_DIR not in sys.path:
+    sys.path.insert(0, SOURCE_DIR)
 
 from balance_filter import BalanceFilter
 from pose_retarget import JOINT_NAMES, Retargeter
