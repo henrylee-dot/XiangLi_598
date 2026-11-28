@@ -8,10 +8,14 @@
   <arg name="imitate_legs" default="false"/>
   <arg name="balance_filter" default="true"/>
   <arg name="max_joint_speed" default="2.0"/>
+  <!-- Knee flexion limit (rad). The real robot folds to ~129 deg in a full squat; the
+       MuJoCo model stops at 90 deg (pi/2) -->
+  <arg name="max_knee" default="2.25"/>
   <arg name="log_file" default=""/>
 
   <node name="real_robot_bridge" pkg="final_project" type="real_robot_bridge.py" output="screen" required="true">
     <param name="max_joint_speed" value="$(arg max_joint_speed)"/>
+    <param name="max_knee" value="$(arg max_knee)"/>
   </node>
 
   <node name="pose_imitation" pkg="final_project" type="pose_imitation.py" output="screen">
@@ -19,6 +23,7 @@
     <param name="rotate" value="$(arg rotate)"/>
     <param name="imitate_legs" value="$(arg imitate_legs)"/>
     <param name="balance_filter" value="$(arg balance_filter)"/>
+    <param name="max_knee" value="$(arg max_knee)"/>
     <param name="log_file" value="$(arg log_file)"/>
   </node>
 </launch>

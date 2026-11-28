@@ -144,9 +144,12 @@ def main():
     # Static center-of-mass safety filter on the leg commands (balance_filter.py)
     balance = None
     if rospy.get_param('~balance_filter', True):
-        balance = BalanceFilter(os.path.expanduser(rospy.get_param(
-            '~mass_model', os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                        '..', 'config', 'mini_mass_model.json'))))
+        balance = BalanceFilter(
+            os.path.expanduser(rospy.get_param(
+                '~mass_model', os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                            '..', 'config', 'mini_mass_model.json'))),
+            # knee flexion limit: 90 deg in the MuJoCo model, ~129 deg on the real robot
+            max_knee=rospy.get_param('~max_knee', 1.5708))
     logger = FrameLogger(log_file) if log_file else None
     retargeter = Retargeter(
         visibility=rospy.get_param('~visibility', 0.5),

@@ -8,10 +8,13 @@ Publishes measured joint angles on /robotis_mini/joint_states.
 
 Safety:
 - start: goal = present position before torque on, then a slow move to DEFAULT_POSE
-- every joint clipped to the simulator's range and rate limited (~max_joint_speed)
+- every joint clipped to the simulator's range (knees to ~max_knee, which the real
+  robot exceeds) and rate limited (~max_joint_speed)
 - battery voltage / servo temperature checked every second; torque off on fault
   (voltage: median over servos, low for low_voltage_secs in a row, because the
-  bus sags well below the resting voltage while all servos push at once)
+  bus sags well below the resting voltage while all servos push at once;
+  temperature: too hot for the same number of checks in a row, so one corrupted
+  read cannot stop the robot)
 - Ctrl+C (or any exit) turns torque off: hold the robot before stopping
 
 Angles follow the simulator's joint conventions; config/real_robot_calibration.yaml
@@ -29,7 +32,7 @@ from dynamixel_sdk import (COMM_SUCCESS, GroupSyncRead, GroupSyncWrite, PacketHa
 from sensor_msgs.msg import JointState
 from trajectory_msgs.msg import JointTrajectory
 
-from balance_filter import LIMITS
+from balance_filter import limits_with_knee
 from pose_retarget import DEFAULT_POSE, JOINT_NAMES
 
 # XL-320 control table (Protocol 2.0)
@@ -51,6 +54,7 @@ class RealRobotBridge:
             self.cal = yaml.safe_load(f)
         self.rate = rospy.get_param('~rate', 50.0)                # servo write rate, Hz
         self.max_speed = rospy.get_param('~max_joint_speed', 2.0)  # rad/s per joint
+        self.limits = limits_with_knee(rospy.get_param('~max_knee', 1.5708))
         self.startup_time = rospy.get_param('~startup_time', 3.0)  # s to reach DEFAULT_POSE
         # V, under load: the bus sits ~0.5-1 V below the resting battery voltage while
         # the servos hold a pose; XL-320 works from 6 V and the pack has its own cutoff
@@ -58,6 +62,7 @@ class RealRobotBridge:
         self.low_voltage_secs = rospy.get_param('~low_voltage_secs', 3)  # consecutive 1 s checks
         self.low_voltage_count = 0
         self.max_temperature = rospy.get_param('~max_temperature', 65)  # degC
+        self.hot_count = 0
 
         self.names = list(self.cal['joints'])
         self.ids = {n: self.cal['joints'][n]['id'] for n in self.names}
@@ -124,13 +129,17 @@ class RealRobotBridge:
 
     def check_health(self):
         """Lowest voltage and highest temperature over all servos; torque off on fault."""
+        # Voltage (45) and temperature (46) in one 2-byte read: with two separate reads a
+        # late reply (e.g. after a timeout) was taken for the other value, and 6.7 V
+        # showed up as 67 C on one servo
         volts, temps = [], []
         for n in self.names:
             try:
-                volts.append(self._retry(self.packet.read1ByteTxRx, self.ids[n], ADDR_PRESENT_VOLTAGE)[0] / 10)
-                temps.append(self._retry(self.packet.read1ByteTxRx, self.ids[n], ADDR_PRESENT_TEMPERATURE)[0])
+                v = self._retry(self.packet.read2ByteTxRx, self.ids[n], ADDR_PRESENT_VOLTAGE)[0]
             except IOError:
-                pass
+                continue
+            volts.append((v & 0xFF) / 10)
+            temps.append(v >> 8)
         volt = float(np.median(volts)) if volts else None
         if volt is not None and volt < self.min_voltage:
             self.low_voltage_count += 1
@@ -141,9 +150,17 @@ class RealRobotBridge:
                                    f"for {self.low_voltage_count} s")
         else:
             self.low_voltage_count = 0
+        # Temperature changes slowly: a real overheat stays for several checks in a row,
+        # a corrupted read does not
         if temps and max(temps) > self.max_temperature:
+            self.hot_count += 1
             hot = self.names[int(np.argmax(temps))]
-            raise RuntimeError(f"servo too hot: {hot} {max(temps)} C")
+            rospy.logwarn("real_robot_bridge: %s at %d C (hot %d/%d)",
+                          hot, max(temps), self.hot_count, self.low_voltage_secs)
+            if self.hot_count >= self.low_voltage_secs:
+                raise RuntimeError(f"servo too hot: {hot} {max(temps)} C")
+        else:
+            self.hot_count = 0
         return volt, (max(temps) if temps else None)
 
     # ---------- ROS ----------
@@ -154,8 +171,8 @@ class RealRobotBridge:
         with self.lock:
             target = dict(self.target or DEFAULT_POSE)
             for n, v in zip(msg.joint_names, point.positions):
-                if n in LIMITS and np.isfinite(v):
-                    target[n] = float(np.clip(v, *LIMITS[n]))
+                if n in self.limits and np.isfinite(v):
+                    target[n] = float(np.clip(v, *self.limits[n]))
             self.target = target
 
     def publish_joint_states(self, angles):

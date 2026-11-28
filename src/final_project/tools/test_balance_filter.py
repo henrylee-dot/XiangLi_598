@@ -61,4 +61,4 @@ for kind in ['抬左膝 70°', '抬右膝 70°', '左腿前迈 30°', '右腿侧
         cmds, info, cost = make_cmds(frames, f)
         tilt, fell = run(cmds, ts); res.append(f"{tilt:4.0f}° " + (f"{fell:.1f}s倒" if fell else "站稳  "))
     sh = np.array([i['shift'] for i in info]); sw = min(i['swing_w'] for i in info); lw = min(i['legs_w'] for i in info)
-    print(f"{kind:12s} {res[0]:>16s} {res[1]:>16s}   最大重心转移 侧{np.degrees(np.abs(sh[:,0]).max()):.0f}° 前后{np.degrees(np.abs(sh[:,1]).max()):.0f}°，抬腿保留{sw:.2f} 全腿保留{lw:.2f} 下蹲保留{min(i['squat_k'] for i in info):.2f}，耗时{1000*np.mean(cost):.1f}ms")
+    print(f"{kind:12s} {res[0]:>16s} {res[1]:>16s}   最大重心转移 侧{np.degrees(np.abs(sh[:,0]).max()):.0f}° 前后{np.degrees(np.abs(sh[:,1]).max()):.0f}°，抬腿保留{sw:.2f} 全腿保留{lw:.2f} 最大下蹲深度{max(i['squat_depth'] for i in info):.2f}，耗时{1000*np.mean(cost):.1f}ms")
