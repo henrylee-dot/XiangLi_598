@@ -26,16 +26,20 @@ L_KNEE, R_KNEE = 25, 26
 L_ANKLE, R_ANKLE = 27, 28
 
 # Per limb: joint names, axes at zero pose, segment direction at zero pose,
-# MediaPipe landmarks (root, middle, end), joint limits (actuator ctrlrange).
+# MediaPipe landmarks (root, middle, end), and retargeting limits.  The elbow
+# limits use the human-like bend direction; the MuJoCo actuators themselves are
+# symmetric, but allowing the other half makes the IK flip the arm inside-out.
 ARMS = {
     'l': dict(joints=['l_shoulder_joint', 'l_biceps_joint', 'l_elbow_joint'],
               axes=[-Y, -X, -X], dir0=Y,
               landmarks=(L_SHOULDER, L_ELBOW, L_WRIST),
-              lower=[-1.5708, -1.5708, -1.5708], upper=[1.5708, 1.5708, 1.5708]),
+              lower=[-1.5708, -1.5708, 0.0], upper=[1.5708, 1.5708, 1.5708],
+              max_ik_step=0.35),
     'r': dict(joints=['r_shoulder_joint', 'r_biceps_joint', 'r_elbow_joint'],
               axes=[Y, -X, -X], dir0=-Y,
               landmarks=(R_SHOULDER, R_ELBOW, R_WRIST),
-              lower=[-1.5708, -1.5708, -1.5708], upper=[1.5708, 1.5708, 1.5708]),
+              lower=[-1.5708, -1.5708, -1.5708], upper=[1.5708, 1.5708, 0.0],
+              max_ik_step=0.35),
 }
 LEGS = {
     'l': dict(joints=['l_hip_joint', 'l_thigh_joint', 'l_knee_joint',
@@ -103,31 +107,66 @@ def _unit(v):
     return v / n if n > 1e-9 else v
 
 
-def solve_limb(limb, upper, lower, q_prev, lower_weight=0.7, reg=0.05):
+def solve_limb(limb, upper, lower, q_prev, lower_weight=0.7, reg=0.05,
+               switch_margin=0.01):
     """Chain angles whose segment directions best match the target directions.
 
-    Warm-started from q_prev; a few extra seeds avoid getting stuck on the
-    wrong branch (e.g. biceps sign flip when the arm passes horizontal).
+    Warm-started from q_prev.  If extra seeds find another IK branch, keep the
+    branch nearest q_prev while its geometric fit remains close to the best one.
+    Arm fits also use a local search window around q_prev.  This prevents
+    landmark noise from exchanging equivalent configurations across a distant
+    joint-limit seam before the output smoother has a chance to react.
     """
     lo = np.array(limb['lower'])
     hi = np.array(limb['upper'])
     q_prev = np.clip(q_prev, lo, hi)
+    fit_lo, fit_hi = lo, hi
+    if 'max_ik_step' in limb:
+        fit_lo = np.maximum(lo, q_prev - limb['max_ik_step'])
+        fit_hi = np.minimum(hi, q_prev + limb['max_ik_step'])
+
+    def geometry_residual(q):
+        u, l = limb_fk(limb, q)
+        return np.concatenate([u - upper, lower_weight * (l - lower)])
 
     def residual(q):
-        u, l = limb_fk(limb, q)
-        return np.concatenate([u - upper, lower_weight * (l - lower), reg * (q - q_prev)])
+        return np.concatenate([geometry_residual(q), reg * (q - q_prev)])
+
+    def geometry_cost(solution):
+        error = geometry_residual(solution.x)
+        return 0.5 * error.dot(error)
 
     def fit(seed):
-        return least_squares(residual, np.clip(seed, lo + 1e-6, hi - 1e-6),
-                             bounds=(lo, hi), xtol=1e-4, ftol=1e-4)
+        return least_squares(residual, np.clip(seed, fit_lo + 1e-6, fit_hi - 1e-6),
+                             bounds=(fit_lo, fit_hi), xtol=1e-4, ftol=1e-4)
 
-    best = fit(q_prev)
-    if best.cost > 0.02:  # warm start landed badly, try the other branches too
-        for seed in (np.zeros(3), 0.5 * (lo + hi) + 0.25 * (hi - lo), 0.5 * (lo + hi) - 0.25 * (hi - lo)):
-            sol = fit(seed)
-            if sol.cost < best.cost - 1e-6:
-                best = sol
-    return best.x
+    warm = fit(q_prev)
+    other_seeds = (np.zeros(3),
+                   0.5 * (lo + hi) + 0.25 * (hi - lo),
+                   0.5 * (lo + hi) - 0.25 * (hi - lo))
+
+    # Legs have no continuity window and retain their original selection rule.
+    if 'max_ik_step' not in limb:
+        best = warm
+        if best.cost > 0.02:
+            for seed in other_seeds:
+                solution = fit(seed)
+                if solution.cost < best.cost - 1e-6:
+                    best = solution
+        return best.x
+
+    candidates = [warm]
+    warm_cost = geometry_cost(warm)
+    if warm_cost > 0.02:  # warm start landed badly, inspect the other branches too
+        candidates.extend(fit(seed) for seed in other_seeds)
+    costs = [geometry_cost(solution) for solution in candidates]
+    best_cost = min(costs)
+    near_best = [solution for solution, cost in zip(candidates, costs)
+                 if cost <= best_cost + switch_margin]
+    chosen = min(near_best, key=lambda solution: (
+        np.max(np.abs(solution.x - q_prev)), np.linalg.norm(solution.x - q_prev)))
+
+    return chosen.x
 
 
 class Retargeter:

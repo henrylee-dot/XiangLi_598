@@ -21,6 +21,7 @@ Angles follow the simulator's joint conventions; config/real_robot_calibration.y
 maps them to servo ticks (id, sign, center).
 """
 import os
+import sys
 import threading
 import time
 
@@ -31,6 +32,12 @@ from dynamixel_sdk import (COMM_SUCCESS, GroupSyncRead, GroupSyncWrite, PacketHa
                            PortHandler)
 from sensor_msgs.msg import JointState
 from trajectory_msgs.msg import JointTrajectory
+
+# Keep sibling modules importable when catkin executes this source via its
+# generated devel/lib relay script.
+SOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
+if SOURCE_DIR not in sys.path:
+    sys.path.insert(0, SOURCE_DIR)
 
 from balance_filter import limits_with_knee
 from pose_retarget import DEFAULT_POSE, JOINT_NAMES
