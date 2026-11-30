@@ -51,7 +51,7 @@
       <geom pos="-0.033 -0.024 -0.03" quat="-0.5 0.5 -0.5 0.5" type="mesh" rgba="0.3 0.3 0.3 0.8" mesh="XL-320D" />
       <body name="l_shoulder_link" pos="-0.015 0.024 0.042" quat="-0.5 0.5 -0.5 -0.5">
         <inertial pos="0.00462267 0 0.0238587" quat="0.664434 0.664434 0.241925 -0.241925" mass="0.0052" diaginertia="1.58386e-06 1.2293e-06 6.62659e-07"/>
-        <joint name="l_shoulder_joint" pos="0 0 0" axis="0 0 -1" range="-1.5708 1.5708" actuatorfrclimited="true" actuatorfrcrange="-0.39 0.39" class="XL320_Motor"/>
+        <joint name="l_shoulder_joint" pos="0 0 0" axis="0 0 -1" range="-1.5708 2.792527" actuatorfrclimited="true" actuatorfrcrange="-0.39 0.39" class="XL320_Motor"/>
         <geom pos="0.012 0 0.033" quat="0.5 0.5 -0.5 -0.5" type="mesh" rgba="1 1 1 1" mesh="DMF-B03(W)_s" />
         <body name="l_biceps_link" pos="0.012 0 0.033" quat="0 0 -0.707107 0.707107">
           <inertial pos="0.000969731 -0.0120233 1.58733e-05" quat="0.706018 0.708112 0.00756559 0.00763653" mass="0.0281" diaginertia="8.04878e-06 6.71218e-06 3.74476e-06"/>
@@ -83,7 +83,7 @@
       </body>
       <body name="r_shoulder_link" pos="-0.015 -0.024 0.042" quat="-0.5 -0.5 0.5 -0.5">
         <inertial pos="-0.00462267 0 0.0238587" quat="0.664434 0.664434 -0.241925 0.241925" mass="0.0052" diaginertia="1.58386e-06 1.2293e-06 6.62659e-07"/>
-        <joint name="r_shoulder_joint" pos="0 0 0" axis="0 0 -1" range="-1.5708 1.5708" actuatorfrclimited="true" actuatorfrcrange="-0.39 0.39" class="XL320_Motor"/>
+        <joint name="r_shoulder_joint" pos="0 0 0" axis="0 0 -1" range="-2.792527 1.5708" actuatorfrclimited="true" actuatorfrcrange="-0.39 0.39" class="XL320_Motor"/>
         <geom pos="-0.012 0 0.033" quat="0.5 0.5 0.5 0.5" type="mesh" rgba="1 1 1 1" mesh="DMF-B03(W)_s" />
         <body name="r_biceps_link" pos="-0.012 0 0.033" quat="0 0 0.707107 -0.707107">
           <inertial pos="-0.000970064 -0.0120233 1.58733e-05" quat="0.706017 0.708113 -0.00752278 -0.00766483" mass="0.0281" diaginertia="8.04878e-06 6.71216e-06 3.74474e-06"/>
@@ -191,8 +191,8 @@
   </worldbody>
 
   <actuator>
-    <position name="r_shoulder" joint="r_shoulder_joint" kp="10" kv="0.5" ctrlrange="-1.5708 1.5708"/>
-    <position name="l_shoulder" joint="l_shoulder_joint" kp="10" kv="0.5" ctrlrange="-1.5708 1.5708"/>
+    <position name="r_shoulder" joint="r_shoulder_joint" kp="10" kv="0.5" ctrlrange="-2.792527 1.5708"/>
+    <position name="l_shoulder" joint="l_shoulder_joint" kp="10" kv="0.5" ctrlrange="-1.5708 2.792527"/>
     <position name="r_biceps" joint="r_biceps_joint" kp="10" kv="0.5" ctrlrange="-1.5708 1.5708"/>
     <position name="l_biceps" joint="l_biceps_joint" kp="10" kv="0.5" ctrlrange="-1.5708 1.5708"/>
     <position name="r_elbow" joint="r_elbow_joint" kp="10" kv="0.5" ctrlrange="-1.5708 1.5708"/>
