@@ -11,14 +11,26 @@
   <!-- Knee flexion limit (rad). The real robot folds to ~129 deg in a full squat; the
        MuJoCo model stops at 90 deg (pi/2) -->
   <arg name="max_knee" default="2.25"/>
+  <!-- Standing up: knee speed limit (rad/s); thighs and ankles follow the measured knees -->
+  <arg name="leg_sync" default="true"/>
+  <arg name="max_rise_speed" default="0.7"/>
+  <!-- Seconds to reach the standing pose at start; a video file starts playing afterwards -->
+  <arg name="startup_time" default="3.0"/>
+  <!-- Pose while waiting for the person: "stand" = upright, "default" = crouched -->
+  <arg name="start_pose" default="stand"/>
   <arg name="log_file" default=""/>
 
   <node name="real_robot_bridge" pkg="final_project" type="real_robot_bridge.py" output="screen" required="true">
     <param name="max_joint_speed" value="$(arg max_joint_speed)"/>
     <param name="max_knee" value="$(arg max_knee)"/>
+    <param name="startup_time" value="$(arg startup_time)"/>
+    <param name="start_pose" value="$(arg start_pose)"/>
+    <param name="leg_sync" value="$(arg leg_sync)"/>
+    <param name="max_rise_speed" value="$(arg max_rise_speed)"/>
   </node>
 
   <node name="pose_imitation" pkg="final_project" type="pose_imitation.py" output="screen">
+    <param name="start_pose" value="$(arg start_pose)"/>
     <param name="camera_source" value="$(arg camera_source)" type="str"/>
     <param name="rotate" value="$(arg rotate)"/>
     <param name="imitate_legs" value="$(arg imitate_legs)"/>

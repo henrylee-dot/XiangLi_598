@@ -29,16 +29,20 @@ L_ANKLE, R_ANKLE = 27, 28
 # MediaPipe landmarks (root, middle, end), and retargeting limits.  The elbow
 # limits use the human-like bend direction; the MuJoCo actuators themselves are
 # symmetric, but allowing the other half makes the IK flip the arm inside-out.
+ARM_LIMIT = 2.6  # XL-320 travel (+-150 deg); the MuJoCo model's arms stop at 90 deg
+# Beyond 90 deg shoulder + biceps reach most directions a second way (the arm wound round
+# backwards).  A soft cost, not a limit: a joint passes 90 deg only where that fits better
+ARM_BEYOND_90 = 1.0
 ARMS = {
     'l': dict(joints=['l_shoulder_joint', 'l_biceps_joint', 'l_elbow_joint'],
               axes=[-Y, -X, -X], dir0=Y,
               landmarks=(L_SHOULDER, L_ELBOW, L_WRIST),
-              lower=[-1.5708, -1.5708, 0.0], upper=[1.5708, 1.5708, 1.5708],
+              lower=[-ARM_LIMIT, -ARM_LIMIT, 0.0], upper=[ARM_LIMIT, ARM_LIMIT, ARM_LIMIT],
               max_ik_step=0.35),
     'r': dict(joints=['r_shoulder_joint', 'r_biceps_joint', 'r_elbow_joint'],
               axes=[Y, -X, -X], dir0=-Y,
               landmarks=(R_SHOULDER, R_ELBOW, R_WRIST),
-              lower=[-1.5708, -1.5708, -1.5708], upper=[1.5708, 1.5708, 0.0],
+              lower=[-ARM_LIMIT, -ARM_LIMIT, -ARM_LIMIT], upper=[ARM_LIMIT, ARM_LIMIT, 0.0],
               max_ik_step=0.35),
 }
 LEGS = {
@@ -65,6 +69,18 @@ DEFAULT_POSE = {
     'r_shoulder_joint': 0.0, 'r_biceps_joint': -0.501, 'r_elbow_joint': -1.39,
 }
 JOINT_NAMES = list(DEFAULT_POSE)
+
+# Upright standing: knees 25 deg on the squat path (soles parallel to the torso), arms
+# hanging. Static CoM margin 27 mm (DEFAULT_POSE: 15 mm).
+STAND_POSE = {
+    'r_hip_joint': 0.0, 'r_thigh_joint': -0.152, 'r_knee_joint': 0.436,
+    'r_ankle_joint': 0.284, 'r_foot_joint': 0.0,
+    'l_hip_joint': 0.0, 'l_thigh_joint': 0.152, 'l_knee_joint': -0.436,
+    'l_ankle_joint': -0.284, 'l_foot_joint': 0.0,
+    'l_shoulder_joint': 0.0, 'l_biceps_joint': 1.31, 'l_elbow_joint': 0.26,
+    'r_shoulder_joint': 0.0, 'r_biceps_joint': -1.31, 'r_elbow_joint': -0.26,
+}
+START_POSES = {'default': DEFAULT_POSE, 'stand': STAND_POSE}
 
 
 def rot(axis, q):
@@ -130,7 +146,10 @@ def solve_limb(limb, upper, lower, q_prev, lower_weight=0.7, reg=0.05,
         return np.concatenate([u - upper, lower_weight * (l - lower)])
 
     def residual(q):
-        return np.concatenate([geometry_residual(q), reg * (q - q_prev)])
+        extra = [reg * (q - q_prev)]
+        if 'max_ik_step' in limb:  # arms: prefer the branch within 90 deg
+            extra.append(ARM_BEYOND_90 * np.maximum(0.0, np.abs(q) - 1.5708))
+        return np.concatenate([geometry_residual(q)] + extra)
 
     def geometry_cost(solution):
         error = geometry_residual(solution.x)
@@ -172,9 +191,9 @@ def solve_limb(limb, upper, lower, q_prev, lower_weight=0.7, reg=0.05,
 class Retargeter:
     """Stateful landmark -> joint angle mapping with per-limb hold and smoothing.
 
-    Start-up gate: the robot holds DEFAULT_POSE until the whole body is inside
+    Start-up gate: the robot holds start_pose until the whole body is inside
     the image and standing (thighs roughly vertical) for start_frames frames,
-    then blends from DEFAULT_POSE into the imitation over blend_frames frames.
+    then blends from start_pose into the imitation over blend_frames frames.
     This keeps a seated or half-visible person from knocking the robot over.
     """
 
@@ -182,7 +201,9 @@ class Retargeter:
     BODY = (L_SHOULDER, R_SHOULDER, L_HIP, R_HIP, L_KNEE, R_KNEE, L_ANKLE, R_ANKLE)
 
     def __init__(self, visibility=0.5, smoothing=0.3, max_step=0.4, imitate_legs=True,
-                 start_frames=25, blend_frames=25, standing_angle=30.0):
+                 start_frames=25, blend_frames=25, standing_angle=30.0,
+                 start_pose=DEFAULT_POSE):
+        self.start_pose = start_pose
         self.visibility = visibility
         self.smoothing = smoothing    # EMA weight on the previous command
         self.max_step = max_step      # rad per update, limits sudden jumps
@@ -192,8 +213,8 @@ class Retargeter:
         self.standing_cos = np.cos(np.radians(standing_angle))
         self.state = self.WAITING
         self.progress = 0  # frames counted in WAITING / BLENDING
-        self.raw = dict(DEFAULT_POSE)  # unsmoothed solution, used as warm start
-        self.cmd = dict(DEFAULT_POSE)
+        self.raw = dict(start_pose)  # unsmoothed solution, used as warm start
+        self.cmd = dict(start_pose)
 
     def _visible(self, vis, idxs, image_xy=None):
         """Visibility above threshold and, when given, inside the image.
@@ -253,7 +274,7 @@ class Retargeter:
             w = min(1.0, self.progress / self.blend_frames)
             if w >= 1.0:
                 self.state = self.TRACKING
-            return {n: DEFAULT_POSE[n] + w * (cmd[n] - DEFAULT_POSE[n]) for n in JOINT_NAMES}
+            return {n: self.start_pose[n] + w * (cmd[n] - self.start_pose[n]) for n in JOINT_NAMES}
         return cmd
 
     def _solve(self, limb, world, vis, R, image_xy):

@@ -37,10 +37,12 @@ import json
 import numpy as np
 from scipy.spatial import ConvexHull
 
-from pose_retarget import DEFAULT_POSE
+from pose_retarget import ARM_LIMIT, DEFAULT_POSE
 
-# Actuator ctrlrange (robotis_mini.xml)
-LIMITS = {n: (-1.5708, 1.5708) for n in DEFAULT_POSE}
+# Legs: actuator ctrlrange (robotis_mini.xml). Arms: servo travel
+ARM_PARTS = ('shoulder', 'biceps', 'elbow')
+LIMITS = {n: (-ARM_LIMIT, ARM_LIMIT) if any(a in n for a in ARM_PARTS) else (-1.5708, 1.5708)
+          for n in DEFAULT_POSE}
 LIMITS.update({'r_thigh_joint': (-1.5708, 0.86), 'l_thigh_joint': (-0.86, 1.5708),
                'r_knee_joint': (-0.189, 1.5708), 'l_knee_joint': (-1.5708, 0.189)})
 LEG_JOINTS = {s: [f'{s}_{j}_joint' for j in ('hip', 'thigh', 'knee', 'ankle', 'foot')]

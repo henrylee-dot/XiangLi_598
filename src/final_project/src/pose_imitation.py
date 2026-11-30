@@ -21,6 +21,10 @@ Camera source (~camera_source):
   "http://...", "rtsp://..."
                  a network camera, e.g. a phone IP-camera app on the same
                  network (DroidCam: http://<phone-ip>:4747/video).
+  "/path/to/video.mp4", "~/video.mp4"
+                 a recorded video. Its first frame (must show a standing person) is
+                 held until the robot stands and follows that pose, then it plays
+                 once at its own speed; afterwards the robot holds its pose.
 ~rotate (0/90/180/270, clockwise) turns the image; default 180 for "win",
 otherwise 0. A phone held upright usually needs 90 or 270.
 See ~/ws_mini/vision/human_pose.py for the full camera notes.
@@ -33,6 +37,7 @@ import cv2
 import mediapipe as mp
 import numpy as np
 import rospy
+from sensor_msgs.msg import JointState
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 # catkin_install_python runs this file through a relay in devel/lib.  Put the
@@ -42,8 +47,9 @@ if SOURCE_DIR not in sys.path:
     sys.path.insert(0, SOURCE_DIR)
 
 from balance_filter import BalanceFilter
-from pose_retarget import JOINT_NAMES, Retargeter
+from pose_retarget import JOINT_NAMES, START_POSES, Retargeter
 from network_stream import NetworkStream
+from video_file import VideoFile
 from windows_stream import WindowsStream
 
 BaseOptions = mp.tasks.BaseOptions
@@ -143,6 +149,7 @@ def main():
     camera_source = str(rospy.get_param('~camera_source', '0'))
     use_windows_stream = camera_source == 'win'
     use_network_stream = camera_source.startswith(('http://', 'https://', 'rtsp://'))
+    use_video_file = not (use_windows_stream or use_network_stream or camera_source.isdigit())
     rotation = ROTATIONS[int(rospy.get_param('~rotate', 180 if use_windows_stream else 0)) % 360]
     show_window = rospy.get_param('~show_window', True)
     # Trajectory duration per command; the sim interpolates toward each new goal
@@ -158,11 +165,15 @@ def main():
             # knee flexion limit: 90 deg in the MuJoCo model, ~129 deg on the real robot
             max_knee=rospy.get_param('~max_knee', 1.5708))
     logger = FrameLogger(log_file) if log_file else None
+    # s between following the first video frame and playing the video
+    video_settle = rospy.get_param('~video_settle', 2.0)
+    tracking_since = None
     retargeter = Retargeter(
         visibility=rospy.get_param('~visibility', 0.5),
         smoothing=rospy.get_param('~smoothing', 0.3),
         max_step=rospy.get_param('~max_step', 0.4),
         imitate_legs=rospy.get_param('~imitate_legs', True),
+        start_pose=START_POSES[rospy.get_param('~start_pose', 'default')],
     )
 
     pub = rospy.Publisher('/robotis_mini/whole_body_controller/command',
@@ -181,6 +192,17 @@ def main():
         cap = WindowsStream(5600)
     elif use_network_stream:
         cap = NetworkStream(camera_source)
+    elif use_video_file:
+        cap = VideoFile(camera_source)
+        rospy.loginfo("pose_imitation: video %.1f s at %.0f fps, waiting for the robot",
+                      cap.duration, cap.fps)
+        # The real bridge publishes while it stands up; the start-up pose hold in the video
+        # must not be over before it follows commands
+        while not rospy.is_shutdown() and pub.get_num_connections() == 0:
+            time.sleep(0.1)
+        rospy.wait_for_message('/robotis_mini/joint_states', JointState)
+        while not rospy.is_shutdown() and rospy.get_param('/real_robot_bridge/starting', False):
+            time.sleep(0.1)
     else:
         cap = open_camera(int(camera_source))
     rospy.loginfo("pose_imitation: camera %s, model %s, legs %s, balance filter %s",
@@ -195,6 +217,9 @@ def main():
                 if show_window and cv2.waitKey(1) & 0xFF == ord("q"):
                     break
                 continue
+            if not ret and use_video_file:
+                rospy.loginfo("pose_imitation: video finished, robot holds its last pose")
+                break
             if not ret:
                 rospy.logerr("Failed to read camera.\n%s", camera_hint(int(camera_source)))
                 break
@@ -208,6 +233,14 @@ def main():
             result = detector.detect_for_video(mp_image, timestamp_ms)
             detect_ms = (time.time() - t_read) * 1000
             points = vis = image_xy = cmd = cmd_raw = None
+            if use_video_file and not cap.playing:
+                if retargeter.state != retargeter.TRACKING:
+                    tracking_since = None
+                elif tracking_since is None:
+                    tracking_since = t_read
+                elif t_read - tracking_since > video_settle:
+                    rospy.loginfo("pose_imitation: robot follows the first frame, playing the video")
+                    cap.play()
 
             status = "no person"
             if not (result.pose_landmarks and result.pose_world_landmarks):
@@ -239,6 +272,8 @@ def main():
                 else:
                     legs_seen = retargeter._visible(vis, (25, 26, 27, 28), image_xy)
                     status = "tracking" + ("" if legs_seen else " (legs not in view, holding)")
+                if use_video_file and not cap.playing:
+                    status += "  (video paused)"
                 if balance:
                     status += "  [support: %s]" % balance.info['stance']
                 draw_skeleton(frame, landmarks)

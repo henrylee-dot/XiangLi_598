@@ -7,7 +7,7 @@ each message is the target), so pose_imitation.py drives the real robot unchange
 Publishes measured joint angles on /robotis_mini/joint_states.
 
 Safety:
-- start: goal = present position before torque on, then a slow move to DEFAULT_POSE
+- start: goal = present position before torque on, then a slow move to ~start_pose
 - every joint clipped to the simulator's range (knees to ~max_knee, which the real
   robot exceeds) and rate limited (~max_joint_speed)
 - battery voltage / servo temperature checked every second; torque off on fault
@@ -15,7 +15,14 @@ Safety:
   bus sags well below the resting voltage while all servos push at once;
   temperature: too hot for the same number of checks in a row, so one corrupted
   read cannot stop the robot)
+- legs stand up slowly and follow the measured knees (leg_governor.py, ~leg_sync)
+- no complete servo reading for ~comm_timeout seconds: torque off. If the bus itself is
+  dead the torque-off command cannot arrive either: be ready to unplug the power
 - Ctrl+C (or any exit) turns torque off: hold the robot before stopping
+
+/robotis_mini/joint_states carries position and, as effort, the servos' own load estimate
+(% of maximum, not a measured torque); /robotis_mini/servo_status the voltages and
+temperatures in the same joint order (16 volts, then 16 degC).
 
 Angles follow the simulator's joint conventions; config/real_robot_calibration.yaml
 maps them to servo ticks (id, sign, center).
@@ -31,6 +38,7 @@ import yaml
 from dynamixel_sdk import (COMM_SUCCESS, GroupSyncRead, GroupSyncWrite, PacketHandler,
                            PortHandler)
 from sensor_msgs.msg import JointState
+from std_msgs.msg import Float32MultiArray
 from trajectory_msgs.msg import JointTrajectory
 
 # Keep sibling modules importable when catkin executes this source via its
@@ -40,16 +48,20 @@ if SOURCE_DIR not in sys.path:
     sys.path.insert(0, SOURCE_DIR)
 
 from balance_filter import limits_with_knee
-from pose_retarget import DEFAULT_POSE, JOINT_NAMES
+from leg_governor import LegGovernor
+from pose_retarget import JOINT_NAMES, START_POSES
 
+BROADCAST_ID = 254
 # XL-320 control table (Protocol 2.0)
 ADDR_TORQUE_ENABLE = 24
 ADDR_LED = 25
 ADDR_GOAL_POSITION = 30
 ADDR_MOVING_SPEED = 32
 ADDR_PRESENT_POSITION = 37
+ADDR_PRESENT_LOAD = 41
 ADDR_PRESENT_VOLTAGE = 45
 ADDR_PRESENT_TEMPERATURE = 46
+STATE_LENGTH = 10  # 37..46: position, speed, load, (reserved), voltage, temperature
 
 
 class RealRobotBridge:
@@ -62,7 +74,8 @@ class RealRobotBridge:
         self.rate = rospy.get_param('~rate', 50.0)                # servo write rate, Hz
         self.max_speed = rospy.get_param('~max_joint_speed', 2.0)  # rad/s per joint
         self.limits = limits_with_knee(rospy.get_param('~max_knee', 1.5708))
-        self.startup_time = rospy.get_param('~startup_time', 3.0)  # s to reach DEFAULT_POSE
+        self.startup_time = rospy.get_param('~startup_time', 3.0)  # s to reach start_pose
+        self.start_pose = START_POSES[rospy.get_param('~start_pose', 'default')]
         # V, under load: the bus sits ~0.5-1 V below the resting battery voltage while
         # the servos hold a pose; XL-320 works from 6 V and the pack has its own cutoff
         self.min_voltage = rospy.get_param('~min_voltage', 6.3)
@@ -79,14 +92,21 @@ class RealRobotBridge:
             raise rospy.ROSInitException(
                 f"cannot open {self.cal['port']} (is the U2D2 attached with usbipd?)")
         self.writer = GroupSyncWrite(self.port, self.packet, ADDR_GOAL_POSITION, 2)
-        self.reader = GroupSyncRead(self.port, self.packet, ADDR_PRESENT_POSITION, 2)
+        self.reader = GroupSyncRead(self.port, self.packet, ADDR_PRESENT_POSITION, STATE_LENGTH)
         for n in self.names:
             self.reader.addParam(self.ids[n])
 
+        self.read_rate = rospy.get_param('~read_rate', 25.0)       # servo readings, Hz
+        self.comm_timeout = rospy.get_param('~comm_timeout', 1.0)  # s without a reading -> stop
+        self.governor = LegGovernor(self.limits,
+                                    max_rise_speed=rospy.get_param('~max_rise_speed', 0.7))
+        self.leg_sync = rospy.get_param('~leg_sync', True)
+        self.state, self.state_time = {}, 0.0   # last complete reading: name -> dict
         self.lock = threading.Lock()
         self.target = None           # latest commanded angles (dict), None until first command
         self.cmd = None              # angles actually being sent (rate limited)
         self.js_pub = rospy.Publisher('/robotis_mini/joint_states', JointState, queue_size=1)
+        self.status_pub = rospy.Publisher('/robotis_mini/servo_status', Float32MultiArray, queue_size=1)
         rospy.Subscriber('/robotis_mini/whole_body_controller/command', JointTrajectory,
                          self.command_cb, queue_size=1)
 
@@ -109,16 +129,27 @@ class RealRobotBridge:
             time.sleep(0.005)
         raise IOError(f"{fn.__name__}{args} failed: {self.packet.getTxRxResult(out[-2])}")
 
-    def read_positions(self):
-        """Present angles of all joints (dict); joints whose read failed are left out."""
+    def read_state(self):
+        """One sync read of all servos; True when complete (stored in self.state)."""
         if self.reader.txRxPacket() != COMM_SUCCESS:
-            return {}
-        out = {}
+            return False
+        state = {}
         for n in self.names:
-            i = self.ids[n]
-            if self.reader.isAvailable(i, ADDR_PRESENT_POSITION, 2):
-                out[n] = self.to_angle(n, self.reader.getData(i, ADDR_PRESENT_POSITION, 2))
-        return out
+            get = lambda addr, size: self.reader.getData(self.ids[n], addr, size)
+            load = get(ADDR_PRESENT_LOAD, 2)
+            # bit 10 is the direction (1 = clockwise = negative ticks)
+            load = (load % 1024) / 10.23 * (-1 if load >= 1024 else 1) * self.cal['joints'][n]['sign']
+            state[n] = dict(pos=self.to_angle(n, get(ADDR_PRESENT_POSITION, 2)), load=load,
+                            volt=get(ADDR_PRESENT_VOLTAGE, 1) / 10,
+                            temp=get(ADDR_PRESENT_TEMPERATURE, 1))
+        self.state, self.state_time = state, time.monotonic()
+        return True
+
+    def measured(self, max_age=0.3):
+        """Measured joint angles, or None when there is no recent reading."""
+        if not self.state or time.monotonic() - self.state_time > max_age:
+            return None
+        return {n: v['pos'] for n, v in self.state.items()}
 
     def write_goals(self, angles):
         self.writer.clearParam()
@@ -128,25 +159,24 @@ class RealRobotBridge:
         self.writer.txPacket()  # sync write has no status reply
 
     def torque(self, on):
+        """Returns the joints that did not confirm."""
+        failed = []
+        if not on:  # broadcast first: reaches every servo even if some no longer answer
+            for _ in range(3):
+                self.packet.write1ByteTxOnly(self.port, BROADCAST_ID, ADDR_TORQUE_ENABLE, 0)
+                time.sleep(0.005)
         for n in self.names:
             try:
                 self._retry(self.packet.write1ByteTxRx, self.ids[n], ADDR_TORQUE_ENABLE, int(on))
             except IOError as e:
+                failed.append(n)
                 rospy.logerr("torque %s failed for %s: %s", on, n, e)
+        return failed
 
     def check_health(self):
         """Lowest voltage and highest temperature over all servos; torque off on fault."""
-        # Voltage (45) and temperature (46) in one 2-byte read: with two separate reads a
-        # late reply (e.g. after a timeout) was taken for the other value, and 6.7 V
-        # showed up as 67 C on one servo
-        volts, temps = [], []
-        for n in self.names:
-            try:
-                v = self._retry(self.packet.read2ByteTxRx, self.ids[n], ADDR_PRESENT_VOLTAGE)[0]
-            except IOError:
-                continue
-            volts.append((v & 0xFF) / 10)
-            temps.append(v >> 8)
+        volts = [v['volt'] for v in self.state.values()]
+        temps = [v['temp'] for v in self.state.values()]
         volt = float(np.median(volts)) if volts else None
         if volt is not None and volt < self.min_voltage:
             self.low_voltage_count += 1
@@ -176,63 +206,93 @@ class RealRobotBridge:
             return
         point = msg.points[-1]
         with self.lock:
-            target = dict(self.target or DEFAULT_POSE)
+            target = dict(self.target or self.start_pose)
             for n, v in zip(msg.joint_names, point.positions):
                 if n in self.limits and np.isfinite(v):
                     target[n] = float(np.clip(v, *self.limits[n]))
             self.target = target
 
-    def publish_joint_states(self, angles):
+    def publish_state(self):
+        names = [n for n in JOINT_NAMES if n in self.state]
         msg = JointState()
         msg.header.stamp = rospy.Time.now()
-        msg.name = [n for n in JOINT_NAMES if n in angles]
-        msg.position = [angles[n] for n in msg.name]
+        msg.name = names
+        msg.position = [self.state[n]['pos'] for n in names]
+        msg.effort = [self.state[n]['load'] for n in names]
         self.js_pub.publish(msg)
+        self.status_pub.publish(Float32MultiArray(
+            data=[self.state[n][k] for k in ('volt', 'temp') for n in names]))
 
     def startup(self):
-        present = self.read_positions()
-        missing = [n for n in self.names if n not in present]
-        if missing:
-            raise IOError(f"cannot read servos: {missing}")
+        rospy.set_param('~starting', True)  # pose_imitation starts a video file afterwards
+        if not any(self.read_state() for _ in range(5)):
+            raise IOError("cannot read all 16 servos (tools/dxl_scan.py shows which are missing)")
+        present = self.measured()
         for n in self.names:
             self._retry(self.packet.write2ByteTxRx, self.ids[n], ADDR_MOVING_SPEED, 0)  # we rate limit ourselves
         self.write_goals(present)  # torque on must not make anything jump
         self.torque(True)
-        rospy.loginfo("real_robot_bridge: torque on, moving to the default pose in %.1f s", self.startup_time)
+        rospy.loginfo("real_robot_bridge: torque on, moving to the start pose in %.1f s", self.startup_time)
         steps = max(1, int(self.startup_time * self.rate))
+        dt = 1.0 / self.rate
         for k in range(1, steps + 1):
+            t0 = time.monotonic()
             a = k / steps
-            self.write_goals({n: present[n] + a * (DEFAULT_POSE[n] - present[n]) for n in self.names})
-            time.sleep(1.0 / self.rate)
-        self.cmd = dict(DEFAULT_POSE)
+            self.cmd = {n: present[n] + a * (self.start_pose[n] - present[n]) for n in self.names}
+            self.send(dt)
+            if k % 2 == 0:
+                self.poll()
+            time.sleep(max(0.0, dt - (time.monotonic() - t0)))
+        self.cmd = dict(self.start_pose)
+        rospy.set_param('~starting', False)
         rospy.loginfo("real_robot_bridge: ready, following %s",
                       '/robotis_mini/whole_body_controller/command')
 
+    def send(self, dt):
+        self.write_goals(self.governor.compensate(self.cmd, self.measured(), dt)
+                         if self.leg_sync else self.cmd)
+
+    def poll(self):
+        """Read and publish; stop when the servos have not answered for comm_timeout."""
+        if self.read_state():
+            self.publish_state()
+        elif time.monotonic() - self.state_time > self.comm_timeout:
+            raise RuntimeError(f"no complete servo reading for {self.comm_timeout} s "
+                               "(power, 3-pin cable or a dropped servo)")
+
     def run(self):
         self.startup()
-        dt = 1.0 / self.rate
-        step = self.max_speed * dt
-        next_tick = time.monotonic()
+        period = 1.0 / self.rate
+        next_tick = last_tick = time.monotonic()
         last_health = last_read = 0.0
         while not rospy.is_shutdown():
+            now = time.monotonic()
+            dt, last_tick = min(now - last_tick, 0.1), now  # a slow read must not slow the motion
             with self.lock:
                 target = self.target
             if target is not None:
-                for n in self.names:
-                    self.cmd[n] += float(np.clip(target[n] - self.cmd[n], -step, step))
-            self.write_goals(self.cmd)
+                if self.leg_sync:
+                    self.cmd = self.governor.advance(self.cmd, target, self.measured(), dt,
+                                                     self.max_speed * dt)
+                    if self.governor.event:
+                        rospy.logwarn("real_robot_bridge: %s", self.governor.event)
+                        self.governor.event = ''
+                else:
+                    step = self.max_speed * dt
+                    for n in self.names:
+                        self.cmd[n] += float(np.clip(target[n] - self.cmd[n], -step, step))
+            self.send(dt)
 
-            now = time.monotonic()
-            if now - last_read > 0.1:  # joint states at 10 Hz
+            if now - last_read > 1.0 / self.read_rate:
                 last_read = now
-                self.publish_joint_states(self.read_positions())
+                self.poll()
             if now - last_health > 1.0:
                 last_health = now
                 volt, temp = self.check_health()
-                rospy.loginfo_throttle(10, "real_robot_bridge: battery %.1f V, max servo temp %s C",
+                rospy.loginfo_throttle(10, "real_robot_bridge: bus %.1f V, max servo temp %s C",
                                        volt or float('nan'), temp)
 
-            next_tick += dt
+            next_tick += period
             sleep = next_tick - time.monotonic()
             if sleep > 0:
                 time.sleep(sleep)
@@ -240,9 +300,14 @@ class RealRobotBridge:
                 next_tick = time.monotonic()
 
     def shutdown(self):
-        self.torque(False)
+        rospy.set_param('~starting', False)
+        failed = self.torque(False)
         self.port.closePort()
-        rospy.logwarn("real_robot_bridge: torque OFF")
+        if failed:
+            rospy.logerr("real_robot_bridge: torque off NOT confirmed by %d servos: "
+                         "UNPLUG THE POWER", len(failed))
+        else:
+            rospy.logwarn("real_robot_bridge: torque OFF")
 
 
 def main():
