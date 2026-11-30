@@ -250,7 +250,7 @@ scp src/robot_receiver.py src/leg_governor.py src/motion_smoother.py src/stand_u
    - Loaded legs change at most 0.10 rad per update. With the 90° knee limit the simulation squats to about 70%.
 5. **Stand-up control** (real robot):
    - Knees rise at most 0.6 rad/s, and their goals lead the measured angle by at most 0.8 rad so they do not snap open.
-   - Thighs and ankles follow the measured knees; the torso level correction is at most 0.1 rad.
+   - Thighs and ankles follow the measured knees; the torso level correction is at most 0.2 rad (0.1 rad while rising).
    - No progress for 1.5 s: hold 3 s, then retry. In wireless mode the second stall stops the robot (`stalled`).
    - Knees are never straighter than in the start pose (30° by default).
 6. **Motion smoothing** (real robot): detection runs at about 13–25 Hz, servo writes at 50 Hz; interpolation and a second-order filter fill the gaps.
@@ -322,6 +322,7 @@ robotis_mini_mujoco/.venv/bin/python3 ../../final_project/tools/test_balance_fil
 4. Knees stop at 90° in simulation and about 129° on the real robot, so deep squats differ.
 5. The midterm reports in `src/final_project/docs/` describe the state of October 31; where they differ, this README applies.
 6. The BNO055 and the head camera are not used yet.
+7. In `test_balance_filter.py` (simulation, no stand-up control) the deep and medium squats fall while standing up since 5f46139; they stayed upright in 81c4508. The stand-up control runs only in the real-robot bridges, so the simulation launch file may show the same.
 
 ## 15. Changelog
 
@@ -335,6 +336,7 @@ robotis_mini_mujoco/.venv/bin/python3 ../../final_project/tools/test_balance_fil
 | 11-29 | 90efac3 | Stand-up control, video input, servo-loss protection |
 | 11-30 | 81c4508 | 160° shoulders, stable lowered arms (from branch `kiko`) |
 | 11-30 | 5f46139 | Wireless robot, smoother squats, stand-up from any pose |
+| 11-30 | 7fb4c41 | More torso leveling while standing |
 
 ## Copyright
 
