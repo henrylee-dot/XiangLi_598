@@ -44,7 +44,7 @@ Both real-robot paths also use motion_smoother.py and the stand-up control leg_g
 
 **Details**
 - Simulation and robot subscribe to the same topic, so the imitation program is unchanged.
-- Everything that needs fast feedback (stand-up control, protection) runs next to the servos and survives a lost wireless link.
+- Everything that needs fast feedback (stand-up control, protection) runs in the program that drives the servos; in wireless mode that is the Orange Pi, so it survives a lost link.
 
 ## 3. Vision input
 
@@ -84,7 +84,7 @@ Both real-robot paths also use motion_smoother.py and the stand-up control leg_g
 **Details**
 - Forward kinematics matches MuJoCo to about 1e-15 [midterm].
 - Arm flips: among solutions that fit about equally well, the one nearest the previous frame is chosen.
-- Shoulders reach 160°. Below horizontal the shoulder range narrows toward ±30°, so a hanging arm does not jump between two equivalent solutions.
+- Shoulder limit 160°; a real XL-320 stops at about 150° (end of its position range). Below horizontal the shoulder range narrows toward ±30°, so a hanging arm does not jump between two equivalent solutions.
 - In one real-robot run on October 31 the left shoulder command jumped by more than 20° in a single frame 31 times [progress report]. The measures above address this; the count has not been repeated since.
 - Structural limit: the arms cannot do "upper arm down, forearm forward".
 
@@ -92,7 +92,7 @@ Both real-robot paths also use motion_smoother.py and the stand-up control leg_g
 
 **Key points**
 - State machine: waiting → blending → tracking.
-- Waiting: full body in view and standing (thighs within 30° of vertical) for 25 frames in a row.
+- Waiting: full body in view and standing (thighs within 30° of the torso axis) for 25 frames in a row.
 - Blending: 25 frames of linear blending into the person's pose.
 - Whatever is not visible holds its last pose.
 
@@ -171,7 +171,7 @@ Both real-robot paths also use motion_smoother.py and the stand-up control leg_g
 - **C. No snapping open:** the knee goal leads the measurement by at most 0.8 rad, and by less the faster the knee extends. A stuck knee once sprang from 96° to 65° in 0.3 s in simulation [code comment].
 - **D. Torso leveling:** torso-to-sole angle = thigh + knee − ankle (mirrored signs on the right leg), corrected by a slow integrator: at most 0.2 rad standing, 0.1 rad while rising (this update).
 
-**Stalls:** no progress for 1.5 s → give up the lead, hold 3 s, retry. In wireless mode the second stall stops the robot.
+**Stalls:** knees far behind (lead of at least 0.48 rad) with no progress for 1.5 s → give up the lead, hold 3 s, retry. In wireless mode the second stall stops the robot.
 
 **Why the goal must lead:** an XL-320 pushes in proportion to its position error; a goal too close to the measurement leaves it without strength.
 
@@ -241,6 +241,7 @@ WSL: pose_imitation + remote_bridge
 | Any normal exit | Torque off (hold the robot) |
 
 - The goal is set to the present position before torque on, so nothing jumps.
+- The wired bridge starts the voltage and temperature checks only after the initial stand-up.
 - "3 in a row" keeps a single misreading or short voltage dip from triggering a stop.
 
 ## 15. Results (1): center-of-mass filter in simulation [sim]
@@ -255,15 +256,15 @@ WSL: pose_imitation + remote_bridge
 | Medium squat | falls at 6.3 s | falls at 6.6 s (see below) |
 
 - Fall = torso tilt > 45°. The filter takes about 4–8 ms per frame.
-- Knee lifts keep about half of their amplitude (0.48–0.50) in exchange for not falling.
+- The price is reduced motion: during the knee lifts the lifted leg is held down to 48–50% of the commanded motion at the most restrictive moment, and in the sideways lift the fallback scales both legs to as little as 31%. These are minimum blend factors, not amplitude measurements.
 
-**Must be stated:** this test does not include the stand-up control, which runs only in the real-robot bridges. The deep and medium squats stayed upright (2–3°) in 0684e44 and 81c4508, and fall while standing up since 5f46139. The cause is not confirmed; 5f46139 changed the stand-up path, which is the suspect. Do not reuse the midterm statement that all six motions stay upright.
+**Must be stated:** this test does not include the stand-up control, which runs only in the real-robot bridges. The deep and medium squats stayed upright (2–3°) in 0684e44 and 81c4508, and fall while standing up since 5f46139. The cause is the hand-posed stand-up path added in 5f46139: with it disabled and everything else unchanged, both squats stay upright again (2°). Do not reuse the midterm statement that all six motions stay upright.
 
 ## 16. Results (2): stand-up control in simulation [sim]
 
 - Method: commands from 2 real-robot recordings (`remote_hand2`, `remote_v7`) replayed with knees free to 129°, torque 0.39 / 0.33 Nm, and a constant pull on the torso of 0, −0.2, −0.4 or +0.3 N.
 - Result: all 16 cases (2 recordings × 8 conditions) stay upright, torso pitch between −5° and +8°, mean absolute pitch 0.4–1.5°, deepest knee bend 129°.
-- Nearly identical before and after this update: no regression.
+- Nearly identical before and after this update: no regression seen in these cases.
 - Limitation: simulated servos are stiffer than real XL-320s and the thighs do not sag, so the benefit of this update cannot show.
 
 ## 17. Results (3): wireless real robot [robot]
@@ -281,7 +282,7 @@ WSL: pose_imitation + remote_bridge
 - The file of this update was last modified at 04:24, and the mean backward lean is gone in the two later runs. But motions and voltage differed and the version on the robot was not checked: this is not a controlled comparison.
 - Momentary angles still vary widely: about −31° to +28° in the last run.
 - Voltage dips to 5.3 V, below the 6.3 V threshold, but not for 3 checks in a row, so the robot did not stop. Power remains the bottleneck.
-- A run of about 6 s at 04:26 ended in a fault; the cause was not investigated.
+- A run of about 6 s at 04:26 ended in a fault during the initial stand-up: both knees stuck at about 85° at 95–100% load, median voltage 5.3–5.4 V. Low-voltage or overload protection fits; the log does not keep the fault text.
 
 ## 18. Lessons learned
 
@@ -309,7 +310,7 @@ WSL: pose_imitation + remote_bridge
 - No waist bending; structural limits of the arms.
 
 **Next steps (proposed)**
-- Find the cause of the squat regression in 5f46139, or add the stand-up control to the simulation.
+- Fix the squats in simulation: use the straight stand-up path there, or add the stand-up control to the simulation.
 - Closed-loop balance with the BNO055.
 - Overload check in the wired bridge.
 - Long tests with a 7.5 V adapter.

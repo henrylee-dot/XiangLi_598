@@ -111,7 +111,7 @@ roslaunch final_project mujoco_imitation.launch camera_source:=http://<phone-ip>
 roslaunch final_project mujoco_imitation.launch camera_source:=/mnt/c/path/to/video.mp4
 ```
 
-1. Stand upright with the whole body (shoulders, hips, knees, ankles) in view, thighs within 30° of vertical.
+1. Stand upright with the whole body (shoulders, hips, knees, ankles) in view, thighs within 30° of the torso axis.
 2. After 25 good frames in a row the robot blends into your pose over another 25 frames (about 2–4 s in total).
 3. Imitation starts. If the legs leave the view, both legs hold their pose.
 4. `q` in the camera window quits the imitation node; Backspace in the MuJoCo window resets the robot; Ctrl+C in the terminal stops everything.
@@ -241,7 +241,7 @@ scp src/robot_receiver.py src/leg_governor.py src/motion_smoother.py src/stand_u
 ## 10. How it works
 
 1. **Detection**: MediaPipe, single person; 12 of 33 landmarks (shoulders, elbows, wrists, hips, knees, ankles).
-2. **Retargeting**: limb directions are expressed in the person's torso frame and fitted with bounded least squares. Shoulders reach 160°; the arm search is limited to 0.35 rad per frame so the solution does not flip. Ankle = thigh + knee and foot roll = hip roll keep the soles parallel to the torso. Smoothing weight 0.3, at most 0.4 rad per frame. Both legs update together or not at all.
+2. **Retargeting**: limb directions are expressed in the person's torso frame and fitted with bounded least squares. Shoulder limit 160° (a real XL-320 stops at about 150°, the end of its position range); the arm search is limited to 0.35 rad per frame so the solution does not flip. Ankle = thigh + knee and foot roll = hip roll keep the soles parallel to the torso. Smoothing weight 0.3, at most 0.4 rad per frame. Both legs update together or not at all.
 3. **Leg stabilizer**: One-Euro filter; legs lock after 0.5 s of standing still, unlock beyond 0.10 rad, and the difference fades in.
 4. **Center-of-mass filter**:
    - Single support requires a foot height difference of at least 10 mm for 3 frames in a row and a nearly straight stance leg (human squat < 0.5 rad); below 5 mm it returns to double support.
@@ -251,8 +251,8 @@ scp src/robot_receiver.py src/leg_governor.py src/motion_smoother.py src/stand_u
 5. **Stand-up control** (real robot):
    - Knees rise at most 0.6 rad/s, and their goals lead the measured angle by at most 0.8 rad so they do not snap open.
    - Thighs and ankles follow the measured knees; the torso level correction is at most 0.2 rad (0.1 rad while rising).
-   - No progress for 1.5 s: hold 3 s, then retry. In wireless mode the second stall stops the robot (`stalled`).
-   - Knees are never straighter than in the start pose (30° by default).
+   - Knees far behind (lead of at least 0.48 rad) with no progress for 1.5 s: hold 3 s, then retry. In wireless mode the second stall stops the robot (`stalled`).
+   - Knees are never straighter than a floor: the start pose (wired, 30° with `stand`) or `--min-knee` (wireless, 30°).
 6. **Motion smoothing** (real robot): detection runs at about 13–25 Hz, servo writes at 50 Hz; interpolation and a second-order filter fill the gaps.
 
 ## 11. Protection
@@ -265,6 +265,8 @@ scp src/robot_receiver.py src/leg_governor.py src/motion_smoother.py src/stand_u
 | Servo overload / overheating shutdown, 3 readings in a row | **Not checked** | Torque off |
 | Stand-up fails at start | Torque off, exit | Holds still, torque on |
 | PC connection lost | – | Holds pose, torque on |
+
+The wired bridge starts the voltage and temperature checks only after the initial stand-up; the wireless receiver also checks during it.
 
 If the servo bus itself is dead, the torque-off command cannot arrive either: unplug the power.
 
@@ -322,7 +324,7 @@ robotis_mini_mujoco/.venv/bin/python3 ../../final_project/tools/test_balance_fil
 4. Knees stop at 90° in simulation and about 129° on the real robot, so deep squats differ.
 5. The midterm reports in `src/final_project/docs/` describe the state of October 31; where they differ, this README applies.
 6. The BNO055 and the head camera are not used yet.
-7. In `test_balance_filter.py` (simulation, no stand-up control) the deep and medium squats fall while standing up since 5f46139; they stayed upright in 81c4508. The stand-up control runs only in the real-robot bridges, so the simulation launch file may show the same.
+7. In `test_balance_filter.py` (simulation, no stand-up control) the deep and medium squats fall while standing up since 5f46139; they stayed upright in 81c4508. Cause: the hand-posed stand-up path added in 5f46139; with that path disabled both stay upright. The stand-up control runs only in the real-robot bridges, so the simulation launch file may show the same.
 
 ## 15. Changelog
 
