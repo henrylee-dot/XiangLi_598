@@ -63,7 +63,7 @@ class LegGovernor:
     def __init__(self, limits, max_rise_speed=0.6, max_lead=0.8, deadband=0.07,
                  comp_speed=4.0, stall_time=1.5, stall_hold=3.0,
                  snap_gain=2.0, snap_floor=0.1, snap_attack=1e3, snap_release=1e3, slow_from=0.5,
-                  level_rate=2.0, level_rate_rise=1.5, level_max=0.1):
+                  level_rate=2.0, level_rate_rise=1.5, level_max=0.2, level_max_rise=0.1):
         self.limits = limits
         # rad/s, knees. Slower rising wobbles less but loads the knees and the supply longer
         self.max_rise_speed = max_rise_speed
@@ -79,6 +79,9 @@ class LegGovernor:
         self.snap_attack, self.snap_release = snap_attack, snap_release  # 1/s
         self.ease = {'l': 1.0, 'r': 1.0}      # share of max_lead allowed now
         self.level_rate = level_rate          # 1/s, torso level correction
+        # rad. On the robot the thighs sag: 0.1 was used up standing and the torso still leaned
+        # back 5 deg. While standing up the torso swings forward, so less there
+        self.level_max_rise = level_max_rise
         self.level_rate_rise = level_rate_rise  # 1/s, the same while standing up
         self.rising = False
         self.level_max = level_max            # rad
@@ -103,7 +106,8 @@ class LegGovernor:
             return new
         rising = all(bend(target, s) < bend(cmd, s) - 0.02 and bend(cmd, s) > 0.35 for s in 'lr')
         lead = max(bend(measured, s) - bend(cmd, s) for s in 'lr')
-        self.rising = rising or lead > 2.0 * self.deadband  # still catching up counts
+        # Still catching up counts; a standing robot's knees droop 9 to 13 deg and do not
+        self.rising = rising or lead > 0.3
         if not rising:
             for n in ALL_LEGS:
                 new[n] = cmd[n] + float(np.clip(target[n] - cmd[n], -max_step, max_step))
@@ -152,8 +156,11 @@ class LegGovernor:
             # Torso against sole: positive = torso leans further forward than commanded
             error = pitch(measured, s) - pitch(cmd, s)
             rate = self.level_rate_rise if self.rising else self.level_rate
-            self.level[s] = float(np.clip(self.level[s] + rate * error * dt,
-                                          -self.level_max, self.level_max))
+            limit = self.level_max_rise if self.rising else self.level_max
+            level = float(np.clip(self.level[s] + rate * error * dt, -self.level_max, self.level_max))
+            if abs(level) > limit:  # bring it back without a jump
+                level = float(np.sign(level)) * max(limit, abs(self.level[s]) - 0.3 * dt)
+            self.level[s] = level
             h = self.history[s]
             h.append((self.clock, bend(measured, s)))
             while len(h) > 2 and h[1][0] < self.clock - 0.12:
