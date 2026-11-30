@@ -29,16 +29,24 @@ L_ANKLE, R_ANKLE = 27, 28
 # MediaPipe landmarks (root, middle, end), and retargeting limits.  The elbow
 # limits use the human-like bend direction; the MuJoCo actuators themselves are
 # symmetric, but allowing the other half makes the IK flip the arm inside-out.
+# The shoulder limits are asymmetric in model coordinates because the two arms
+# are mirrored.  A forward arm raise passes through +90 deg on the left and
+# -90 deg on the right; allowing that same branch to continue to 160 deg avoids
+# exchanging IK branches when the human raises a straight arm overhead.
+SHOULDER_EXTENDED = np.radians(160.0)
+SHOULDER_DOWN = np.radians(30.0)
 ARMS = {
     'l': dict(joints=['l_shoulder_joint', 'l_biceps_joint', 'l_elbow_joint'],
               axes=[-Y, -X, -X], dir0=Y,
               landmarks=(L_SHOULDER, L_ELBOW, L_WRIST),
-              lower=[-1.5708, -1.5708, 0.0], upper=[1.5708, 1.5708, 1.5708],
+              lower=[-1.5708, -1.5708, 0.0],
+              upper=[SHOULDER_EXTENDED, 1.5708, 1.5708],
               max_ik_step=0.35),
     'r': dict(joints=['r_shoulder_joint', 'r_biceps_joint', 'r_elbow_joint'],
               axes=[Y, -X, -X], dir0=-Y,
               landmarks=(R_SHOULDER, R_ELBOW, R_WRIST),
-              lower=[-1.5708, -1.5708, -1.5708], upper=[1.5708, 1.5708, 0.0],
+              lower=[-SHOULDER_EXTENDED, -1.5708, -1.5708],
+              upper=[1.5708, 1.5708, 0.0],
               max_ik_step=0.35),
 }
 LEGS = {
@@ -194,6 +202,11 @@ class Retargeter:
         self.progress = 0  # frames counted in WAITING / BLENDING
         self.raw = dict(DEFAULT_POSE)  # unsmoothed solution, used as warm start
         self.cmd = dict(DEFAULT_POSE)
+        # Which arm is in the lower half of its sweep.  Hysteresis around the
+        # horizontal pose prevents landmark noise from repeatedly changing the
+        # shoulder chart.  In the lower half we use one canonical IK branch so
+        # a raised arm cannot remain at +/-160 deg after it is lowered.
+        self.arm_lower = {s: True for s in ARMS}
 
     def _visible(self, vis, idxs, image_xy=None):
         """Visibility above threshold and, when given, inside the image.
@@ -236,8 +249,8 @@ class Retargeter:
         # Arms use the torso as root; landmarks needed: the limb plus torso corners
         torso_ok = self._visible(vis, (L_SHOULDER, R_SHOULDER, L_HIP, R_HIP))
         if torso_ok:
-            for limb in ARMS.values():
-                self._solve(limb, world, vis, R, None)
+            for side, limb in ARMS.items():
+                self._solve(limb, world, vis, R, None, arm_side=side)
             if self.imitate_legs:
                 for limb in LEGS.values():
                     self._solve(limb, world, vis, R, image_xy)
@@ -251,7 +264,7 @@ class Retargeter:
             return {n: DEFAULT_POSE[n] + w * (cmd[n] - DEFAULT_POSE[n]) for n in JOINT_NAMES}
         return cmd
 
-    def _solve(self, limb, world, vis, R, image_xy):
+    def _solve(self, limb, world, vis, R, image_xy, arm_side=None):
         a, b, c = limb['landmarks']
         if not self._visible(vis, (a, b, c), image_xy):
             return  # hold the last solution for this limb
@@ -259,7 +272,29 @@ class Retargeter:
         lower = _unit(R @ (world[c] - world[b]))
         names = limb['joints']
         q_prev = np.array([self.raw[n] for n in names[:3]])
-        q = solve_limb(limb, upper, lower, q_prev)
+        fit_limb = limb
+        if arm_side is not None:
+            # Below horizontal, both shoulder charts can describe nearly the
+            # same straight arm.  Keep a single, human-like down branch:
+            # left biceps >= 0, right biceps <= 0.  As the arm approaches
+            # vertical down, funnel shoulder twist smoothly from +/-90 to
+            # +/-30 deg.  This makes the lowered pose unique without affecting
+            # the extended +/-160 deg branch used above the horizontal plane.
+            if self.arm_lower[arm_side]:
+                self.arm_lower[arm_side] = upper[2] <= 0.10
+            else:
+                self.arm_lower[arm_side] = upper[2] < -0.15
+            if self.arm_lower[arm_side]:
+                downness = float(np.clip(-upper[2], 0.0, 1.0))
+                shoulder_cap = (1.0 - downness) * 1.5708 + downness * SHOULDER_DOWN
+                lo, hi = np.array(limb['lower']), np.array(limb['upper'])
+                lo[0], hi[0] = -shoulder_cap, shoulder_cap
+                if arm_side == 'l':
+                    lo[1] = max(lo[1], 0.0)
+                else:
+                    hi[1] = min(hi[1], 0.0)
+                fit_limb = dict(limb, lower=lo, upper=hi)
+        q = solve_limb(fit_limb, upper, lower, q_prev)
         for n, v in zip(names[:3], q):
             self.raw[n] = float(v)
         if len(names) == 5:

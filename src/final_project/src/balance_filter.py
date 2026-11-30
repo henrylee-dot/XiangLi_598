@@ -38,7 +38,9 @@ from pose_retarget import DEFAULT_POSE
 
 # Actuator ctrlrange (robotis_mini.xml)
 LIMITS = {n: (-1.5708, 1.5708) for n in DEFAULT_POSE}
-LIMITS.update({'r_thigh_joint': (-1.5708, 0.86), 'l_thigh_joint': (-0.86, 1.5708),
+LIMITS.update({'l_shoulder_joint': (-1.5708, np.radians(160.0)),
+               'r_shoulder_joint': (-np.radians(160.0), 1.5708),
+               'r_thigh_joint': (-1.5708, 0.86), 'l_thigh_joint': (-0.86, 1.5708),
                'r_knee_joint': (-0.189, 1.5708), 'l_knee_joint': (-1.5708, 0.189)})
 LEG_JOINTS = {s: [f'{s}_{j}_joint' for j in ('hip', 'thigh', 'knee', 'ankle', 'foot')]
               for s in 'lr'}
