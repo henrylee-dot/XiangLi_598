@@ -1,0 +1,42 @@
+<launch>
+  <!-- Wireless real robot: this PC sends joint goals over Wi-Fi, robot_receiver.py on the
+       robot's Orange Pi drives the servos. Start robot_receiver.py first.
+       Hold the robot before Ctrl+C: it turns all servo torque off. -->
+  <arg name="robot_ip"/>
+  <arg name="robot_port" default="5700"/>
+  <arg name="key" default="mini"/>
+  <arg name="transport" default="windows"/>
+  <arg name="camera_source" default="0"/>
+  <arg name="rotate" default="0"/>
+  <arg name="imitate_legs" default="false"/>
+  <arg name="balance_filter" default="true"/>
+  <!-- Remove pose-detection jitter from the legs; hold them while the person stands still -->
+  <arg name="leg_stabilize" default="true"/>
+  <!-- Torso pitch, deg (+ forward). Posed by hand the robot reads about -4, but standing on one leg falls with it in simulation -->
+  <arg name="torso_lean" default="0"/>
+  <!-- Extra forward torso pitch while squatting down, deg at full depth -->
+  <arg name="squat_lean" default="4"/>
+  <arg name="max_knee" default="2.25"/>
+  <!-- Must match the start-pose option of robot_receiver.py -->
+  <arg name="start_pose" default="stand"/>
+  <arg name="log_file" default=""/>
+
+  <node name="remote_bridge" pkg="final_project" type="remote_bridge.py" output="screen" required="true">
+    <param name="robot_ip" value="$(arg robot_ip)" type="str"/>
+    <param name="robot_port" value="$(arg robot_port)"/>
+    <param name="key" value="$(arg key)" type="str"/>
+    <param name="transport" value="$(arg transport)"/>
+  </node>
+  <node name="pose_imitation" pkg="final_project" type="pose_imitation.py" output="screen">
+    <param name="camera_source" value="$(arg camera_source)" type="str"/>
+    <param name="rotate" value="$(arg rotate)"/>
+    <param name="imitate_legs" value="$(arg imitate_legs)"/>
+    <param name="balance_filter" value="$(arg balance_filter)"/>
+    <param name="leg_stabilize" value="$(arg leg_stabilize)"/>
+    <param name="torso_lean" value="$(arg torso_lean)" type="double"/>
+    <param name="squat_lean" value="$(arg squat_lean)" type="double"/>
+    <param name="max_knee" value="$(arg max_knee)"/>
+    <param name="start_pose" value="$(arg start_pose)"/>
+    <param name="log_file" value="$(arg log_file)"/>
+  </node>
+</launch>

@@ -48,6 +48,7 @@ if SOURCE_DIR not in sys.path:
 
 from balance_filter import BalanceFilter
 from pose_retarget import JOINT_NAMES, START_POSES, Retargeter
+from leg_stabilizer import LegStabilizer
 from network_stream import NetworkStream
 from video_file import VideoFile
 from windows_stream import WindowsStream
@@ -100,6 +101,22 @@ def draw_skeleton(frame, landmarks):
         lm = landmarks[i]
         if lm.visibility > 0.5:
             cv2.circle(frame, (int(lm.x * width), int(lm.y * height)), 4, (0, 255, 0), -1)
+
+
+def lean_torso(cmd, lean):
+    """cmd with the whole body above the ankles pitched by lean (rad, + = forward)."""
+    cmd = dict(cmd)
+    cmd['l_ankle_joint'] = float(np.clip(cmd['l_ankle_joint'] - lean, -1.5708, 1.5708))
+    cmd['r_ankle_joint'] = float(np.clip(cmd['r_ankle_joint'] + lean, -1.5708, 1.5708))
+    return cmd
+
+
+def bow_torso(cmd, lean):
+    """cmd with only the torso pitched forward by lean (rad), by the thighs; legs stay."""
+    cmd = dict(cmd)
+    cmd['l_thigh_joint'] = float(np.clip(cmd['l_thigh_joint'] + lean, -0.86, 1.5708))
+    cmd['r_thigh_joint'] = float(np.clip(cmd['r_thigh_joint'] - lean, -1.5708, 0.86))
+    return cmd
 
 
 class FrameLogger:
@@ -175,6 +192,12 @@ def main():
         imitate_legs=rospy.get_param('~imitate_legs', True),
         start_pose=START_POSES[rospy.get_param('~start_pose', 'default')],
     )
+
+    # Torso pitch relative to the soles, deg, + = forward (robot posed by hand: about -4)
+    torso_lean = np.radians(rospy.get_param('~torso_lean', 0.0))
+    # Extra forward pitch of the torso going down, deg at full depth: the robot leans back there
+    squat_lean, lean_now, lean_t = np.radians(rospy.get_param('~squat_lean', 0.0)), 0.0, None
+    stabilizer = LegStabilizer() if rospy.get_param('~leg_stabilize', True) else None
 
     pub = rospy.Publisher('/robotis_mini/whole_body_controller/command',
                           JointTrajectory, queue_size=1)
@@ -253,8 +276,17 @@ def main():
                 vis = np.array([lm.visibility for lm in landmarks])
                 image_xy = np.array([[lm.x, lm.y] for lm in landmarks])
                 cmd = cmd_raw = retargeter.update(points, vis, image_xy)
+                if stabilizer:
+                    cmd = stabilizer.update(cmd, t_read)
                 if balance:
-                    cmd = balance.update(cmd_raw)
+                    cmd = balance.update(cmd)
+                if balance and squat_lean and retargeter.imitate_legs:
+                    step = np.radians(20.0) * min(0.2, t_read - (lean_t or t_read))
+                    lean_t = t_read
+                    lean_now += float(np.clip(squat_lean * balance.info['down'] - lean_now, -step, step))
+                    cmd = bow_torso(cmd, lean_now)
+                if torso_lean and retargeter.imitate_legs:
+                    cmd = lean_torso(cmd, torso_lean)
 
                 msg = JointTrajectory()
                 msg.joint_names = JOINT_NAMES

@@ -48,7 +48,9 @@ if SOURCE_DIR not in sys.path:
     sys.path.insert(0, SOURCE_DIR)
 
 from balance_filter import limits_with_knee
-from leg_governor import LegGovernor
+from leg_governor import LegGovernor, bend, keep_bent
+from motion_smoother import MotionSmoother
+from stand_up import StandUp
 from pose_retarget import JOINT_NAMES, START_POSES
 
 BROADCAST_ID = 254
@@ -99,7 +101,10 @@ class RealRobotBridge:
         self.read_rate = rospy.get_param('~read_rate', 25.0)       # servo readings, Hz
         self.comm_timeout = rospy.get_param('~comm_timeout', 1.0)  # s without a reading -> stop
         self.governor = LegGovernor(self.limits,
-                                    max_rise_speed=rospy.get_param('~max_rise_speed', 0.7))
+                                    max_rise_speed=rospy.get_param('~max_rise_speed', 0.6))
+        # Continuous motion between camera frames; 0 = jump from target to target
+        omega = rospy.get_param('~smooth_omega', 25.0)
+        self.smoother = MotionSmoother(omega) if omega > 0 else None
         self.leg_sync = rospy.get_param('~leg_sync', True)
         self.state, self.state_time = {}, 0.0   # last complete reading: name -> dict
         self.lock = threading.Lock()
@@ -233,17 +238,23 @@ class RealRobotBridge:
         self.write_goals(present)  # torque on must not make anything jump
         self.torque(True)
         rospy.loginfo("real_robot_bridge: torque on, moving to the start pose in %.1f s", self.startup_time)
-        steps = max(1, int(self.startup_time * self.rate))
-        dt = 1.0 / self.rate
-        for k in range(1, steps + 1):
+        up = StandUp(self.measured() or present, self.start_pose, self.governor,
+                     rise_time=self.startup_time)
+        self.cmd, dt, last, k = dict(present), 1.0 / self.rate, time.monotonic(), 0
+        while up.state not in (up.DONE, up.FAILED) and not rospy.is_shutdown():
             t0 = time.monotonic()
-            a = k / steps
-            self.cmd = {n: present[n] + a * (self.start_pose[n] - present[n]) for n in self.names}
-            self.send(dt)
+            step, last, k = min(t0 - last, 0.1), t0, k + 1
+            self.cmd = up.step(self.measured(), step)
+            self.send(step)
             if k % 2 == 0:
                 self.poll()
             time.sleep(max(0.0, dt - (time.monotonic() - t0)))
-        self.cmd = dict(self.start_pose)
+        if up.state == up.FAILED:
+            raise RuntimeError("knees cannot lift the robot at start: hold it, check the supply")
+        self.knee_floor = bend(self.start_pose, 'l')  # the knees are never straighter than this
+        self.cmd = dict(up.cmd)
+        if self.smoother:
+            self.smoother.reset(self.cmd)
         rospy.set_param('~starting', False)
         rospy.loginfo("real_robot_bridge: ready, following %s",
                       '/robotis_mini/whole_body_controller/command')
@@ -271,6 +282,9 @@ class RealRobotBridge:
             with self.lock:
                 target = self.target
             if target is not None:
+                target = keep_bent(target, self.knee_floor)
+                if self.smoother:
+                    target = self.smoother.update(target, dt)
                 if self.leg_sync:
                     self.cmd = self.governor.advance(self.cmd, target, self.measured(), dt,
                                                      self.max_speed * dt)

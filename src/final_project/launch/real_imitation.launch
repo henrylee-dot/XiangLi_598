@@ -7,13 +7,19 @@
   <!-- Legs off by default on the real robot: start with arms only -->
   <arg name="imitate_legs" default="false"/>
   <arg name="balance_filter" default="true"/>
+  <!-- Remove pose-detection jitter from the legs; hold them while the person stands still -->
+  <arg name="leg_stabilize" default="true"/>
+  <!-- Torso pitch, deg (+ forward). Posed by hand the robot reads about -4, but standing on one leg falls with it in simulation -->
+  <arg name="torso_lean" default="0"/>
+  <!-- Extra forward torso pitch while squatting down, deg at full depth -->
+  <arg name="squat_lean" default="4"/>
   <arg name="max_joint_speed" default="2.0"/>
   <!-- Knee flexion limit (rad). The real robot folds to ~129 deg in a full squat; the
        MuJoCo model stops at 90 deg (pi/2) -->
   <arg name="max_knee" default="2.25"/>
   <!-- Standing up: knee speed limit (rad/s); thighs and ankles follow the measured knees -->
   <arg name="leg_sync" default="true"/>
-  <arg name="max_rise_speed" default="0.7"/>
+  <arg name="max_rise_speed" default="0.6"/>
   <!-- Seconds to reach the standing pose at start; a video file starts playing afterwards -->
   <arg name="startup_time" default="3.0"/>
   <!-- Pose while waiting for the person: "stand" = upright, "default" = crouched -->
@@ -35,6 +41,9 @@
     <param name="rotate" value="$(arg rotate)"/>
     <param name="imitate_legs" value="$(arg imitate_legs)"/>
     <param name="balance_filter" value="$(arg balance_filter)"/>
+    <param name="leg_stabilize" value="$(arg leg_stabilize)"/>
+    <param name="torso_lean" value="$(arg torso_lean)" type="double"/>
+    <param name="squat_lean" value="$(arg squat_lean)" type="double"/>
     <param name="max_knee" value="$(arg max_knee)"/>
     <param name="log_file" value="$(arg log_file)"/>
   </node>

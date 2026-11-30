@@ -9,6 +9,8 @@
   <arg name="imitate_legs" default="true"/>
   <!-- Center-of-mass safety filter on leg commands -->
   <arg name="balance_filter" default="true"/>
+  <!-- Remove pose-detection jitter from the legs; hold them while the person stands still -->
+  <arg name="leg_stabilize" default="true"/>
   <arg name="model_path" default="$(find final_project)/../../vision/pose_landmarker_full.task"/>
   <!-- Per-frame timing/landmark/command log (.npz); empty = off -->
   <arg name="log_file" default=""/>
@@ -23,6 +25,7 @@
     <param name="rotate" value="$(arg rotate)"/>
     <param name="imitate_legs" value="$(arg imitate_legs)"/>
     <param name="balance_filter" value="$(arg balance_filter)"/>
+    <param name="leg_stabilize" value="$(arg leg_stabilize)"/>
     <param name="model_path" value="$(arg model_path)"/>
     <param name="log_file" value="$(arg log_file)"/>
   </node>

@@ -13,6 +13,8 @@ Mapping is left-to-left: the human's left arm drives the robot's l_* joints.
 import numpy as np
 from scipy.optimize import least_squares
 
+from mini_joints import DEFAULT_POSE, JOINT_NAMES, START_POSES  # noqa: F401 (re-exported)
+
 X = np.array([1.0, 0.0, 0.0])
 Y = np.array([0.0, 1.0, 0.0])
 Z = np.array([0.0, 0.0, 1.0])
@@ -62,30 +64,6 @@ LEGS = {
               lower=[-1.5708, -1.5708, -0.189], upper=[1.5708, 0.86, 1.5708]),
 }
 LIMB_LIMIT = 1.5708  # ankle / foot ctrlrange
-
-# Robot's default crouched standing pose (robotis_mini_mujoco/config/robotis_mini.yaml)
-DEFAULT_POSE = {
-    'r_hip_joint': 0.0, 'r_thigh_joint': -0.111, 'r_knee_joint': 1.12,
-    'r_ankle_joint': 1.03, 'r_foot_joint': 0.0,
-    'l_hip_joint': 0.0, 'l_thigh_joint': 0.111, 'l_knee_joint': -1.12,
-    'l_ankle_joint': -1.03, 'l_foot_joint': 0.0,
-    'l_shoulder_joint': 0.0, 'l_biceps_joint': 0.501, 'l_elbow_joint': 1.39,
-    'r_shoulder_joint': 0.0, 'r_biceps_joint': -0.501, 'r_elbow_joint': -1.39,
-}
-JOINT_NAMES = list(DEFAULT_POSE)
-
-# Upright standing: knees 25 deg on the squat path (soles parallel to the torso), arms
-# hanging. Static CoM margin 27 mm (DEFAULT_POSE: 15 mm).
-STAND_POSE = {
-    'r_hip_joint': 0.0, 'r_thigh_joint': -0.152, 'r_knee_joint': 0.436,
-    'r_ankle_joint': 0.284, 'r_foot_joint': 0.0,
-    'l_hip_joint': 0.0, 'l_thigh_joint': 0.152, 'l_knee_joint': -0.436,
-    'l_ankle_joint': -0.284, 'l_foot_joint': 0.0,
-    'l_shoulder_joint': 0.0, 'l_biceps_joint': 1.31, 'l_elbow_joint': 0.26,
-    'r_shoulder_joint': 0.0, 'r_biceps_joint': -1.31, 'r_elbow_joint': -0.26,
-}
-START_POSES = {'default': DEFAULT_POSE, 'stand': STAND_POSE}
-
 
 def rot(axis, q):
     """Rotation matrix about a unit axis (Rodrigues)."""

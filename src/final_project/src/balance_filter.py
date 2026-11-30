@@ -37,25 +37,10 @@ import json
 import numpy as np
 from scipy.spatial import ConvexHull
 
-from pose_retarget import DEFAULT_POSE
+from mini_joints import DEFAULT_POSE, LIMITS, limits_with_knee, squat_thigh  # noqa: F401 (re-exported)
 
-# Actuator ctrlrange (robotis_mini.xml)
-LIMITS = {n: (-1.5708, 1.5708) for n in DEFAULT_POSE}
-LIMITS.update({'l_shoulder_joint': (-1.5708, np.radians(160.0)),
-               'r_shoulder_joint': (-np.radians(160.0), 1.5708),
-               'r_thigh_joint': (-1.5708, 0.86), 'l_thigh_joint': (-0.86, 1.5708),
-               'r_knee_joint': (-0.189, 1.5708), 'l_knee_joint': (-1.5708, 0.189)})
 LEG_JOINTS = {s: [f'{s}_{j}_joint' for j in ('hip', 'thigh', 'knee', 'ankle', 'foot')]
               for s in 'lr'}
-
-
-def limits_with_knee(max_knee):
-    """LIMITS with the knee flexion limit changed (the real robot folds to ~129 deg,
-    the MuJoCo model only to 90 deg)."""
-    lim = dict(LIMITS)
-    lim['r_knee_joint'] = (LIMITS['r_knee_joint'][0], max_knee)
-    lim['l_knee_joint'] = (-max_knee, LIMITS['l_knee_joint'][1])
-    return lim
 
 
 def quat_to_mat(q):
@@ -165,6 +150,10 @@ class BalanceFilter:
         self.max_stance_squat = max_stance_squat
         self.lift_frames = lift_frames
         self.lift_count = 0
+        # Going down follows the straight line to squat_pose, coming up the hand-posed path
+        # (squat_thigh). Direction from the squat depth with some hysteresis
+        self.rise_mix = 0.0                   # 0 = down path, 1 = up path
+        self.rising, self.depth_ref = False, 0.0
         self.shift = np.zeros(2)
         self.stance = None  # None = double support, else 'l' / 'r'
         self.info = {}
@@ -214,6 +203,19 @@ class BalanceFilter:
         sign = -1.0 if s == 'r' else 1.0
         return max(0.0, min(sign * q[thigh], -sign * q[knee]))
 
+    def track_direction(self, depth):
+        """Update rise_mix from the squat depth of this update (0..1)."""
+        if self.rising:
+            self.depth_ref = min(self.depth_ref, depth)
+            # nearly upright (both paths meet there) or going down again
+            if depth < 0.2 or depth > self.depth_ref + 0.05:
+                self.rising, self.depth_ref = False, depth
+        else:
+            self.depth_ref = max(self.depth_ref, depth)
+            if self.depth_ref > 0.35 and depth < self.depth_ref - 0.05:  # out of a real squat
+                self.rising, self.depth_ref = True, depth
+        self.rise_mix += float(np.clip((1.0 if self.rising else 0.0) - self.rise_mix, -0.2, 0.4))
+
     def cap_squat(self, q, legs):
         """Robot squat on the given (loaded) legs; ankle re-derived to keep soles flat.
         Returns (q, squat depth s used, 0 = no squat)."""
@@ -234,7 +236,9 @@ class BalanceFilter:
             # forward; knee bend beyond the thigh flexion, i.e. the shank leaning back)
             # fades out as the squat deepens, so a full squat lands exactly on squat_pose
             fade = 1.0 - depth_s
-            new_flex = depth_s * full_flex + fade * min(flex - squat, self.max_support_flex)
+            path = ((1.0 - self.rise_mix) * depth_s * full_flex
+                    + self.rise_mix * squat_thigh(depth_s * full_knee))
+            new_flex = path + fade * min(flex - squat, self.max_support_flex)
             new_bend = depth_s * full_knee + fade * (bend - squat)
             if (new_flex, new_bend) == (flex, bend):
                 continue
@@ -357,6 +361,7 @@ class BalanceFilter:
         # per frame from foot heights flips a leg between squat styles)
         loaded = 'lr' if self.stance is None else self.stance
         target, squat_depth = self.cap_squat(target, loaded)
+        self.track_direction(squat_depth)
         if self.stance is None:
             a = self.analyze(target)
             if abs(a['heights']['l'] - a['heights']['r']) >= self.contact_tol * 0.1:
@@ -405,6 +410,7 @@ class BalanceFilter:
         final = self.analyze(q)
         self.info = dict(stance=self.stance or 'double', shift=self.shift.copy(),
                          swing_w=swing_w, legs_w=legs_w, squat_depth=squat_depth,
+                         down=0.0 if self.stance else (1.0 - self.rise_mix) * squat_depth,
                          margin=final['margin'],
                          com=final['com'])
         return q
