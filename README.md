@@ -346,7 +346,7 @@ robotis_mini_mujoco/.venv/bin/python3 ../../final_project/tools/test_balance_fil
 | 11-30 | 5f46139 | Wireless robot, smoother squats, stand-up from any pose |
 | 11-30 | 7fb4c41 | More torso leveling while standing |
 | 11-30 | 90f7cb8 | Hand-posed stand-up path only on the real robot |
-| 12-01 | – | IMU check tool, robot Wi-Fi reconnect script, Chinese notes |
+| 12-01 | 5702b68 | IMU check tool, robot Wi-Fi reconnect script, Chinese notes |
 
 ## Copyright
 
