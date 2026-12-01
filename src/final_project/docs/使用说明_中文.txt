@@ -1,0 +1,418 @@
+﻿Robotis MINI 摄像头动作模仿 —— 使用说明
+==================================================
+依据：GitHub main 分支，提交 7fb4c41（2026-11-30）
+仓库：https://github.com/henrylee-dot/XiangLi_598
+
+
+目录
+  1. 项目做什么          9. 无线真机
+  2. 硬件               10. 参数
+  3. 安装               11. 工作原理
+  4. 画面来源           12. 保护
+  5. 运行仿真           13. 工具
+  6. 真机首次校准       14. 常见问题
+  7. 安全规则           15. 已知限制
+  8. 有线真机           16. 更新记录
+
+
+==================================================
+1. 项目做什么
+==================================================
+人站在摄像头前，机器人实时模仿人的手臂和腿，左对左、右对右。
+
+三种运行方式：
+  MuJoCo 仿真   mujoco_imitation.launch   仿真器
+  有线真机      real_imitation.launch     电脑控制舵机，U2D2 插电脑
+  无线真机      remote_imitation.launch   Orange Pi 控制舵机，U2D2 插 Orange Pi
+
+流程：
+  摄像头 -> MediaPipe 识别 -> 重定向（16 个关节角）-> 腿部去抖
+  -> 重心安全过滤 -> ROS 话题 -> 仿真或真机
+  ROS 话题：/robotis_mini/whole_body_controller/command
+
+
+==================================================
+2. 硬件
+==================================================
+- 仿真不需要硬件，有摄像头或一段视频即可。
+- 真机要先装好 KIMLAB 升级套件（Orange Pi Lite 2、U2D2、BNO055、
+  USB 摄像头、电源分配板）。
+    组装视频：https://youtu.be/Su98xT55EOg
+    说明书：src/MINI_Upgrade_Kit/KIMLAB_MINI_Upgrade_Kit_manual.pdf
+- 舵机：16 个 XL-320，Protocol 2.0，1 Mbps，ID 1-16，奇数在右、偶数在左。
+- 供电：两节锂电池，或 7.5 V 适配器（2.5x5.5 mm，至少 2 A）。
+  长时间调试建议用适配器。
+
+舵机 ID（右 / 左）：
+  肩 1/2        上臂 3/4      肘 5/6      髋侧摆 7/8
+  大腿 9/10     膝 11/12      踝 13/14    脚侧摆 15/16
+
+
+==================================================
+3. 安装（Ubuntu 20.04 / WSL2，ROS Noetic，Python 3.8）
+==================================================
+(1) 系统包
+    sudo apt install ros-noetic-desktop-full ros-noetic-dynamixel-sdk \
+        ros-noetic-ros-control ros-noetic-ros-controllers python3-pip python3-venv
+
+(2) 下载、编译
+    cd ~
+    git clone https://github.com/henrylee-dot/XiangLi_598.git ws_mini && cd ws_mini
+    source /opt/ros/noetic/setup.bash && catkin_make
+    mkdir -p recordings
+    （仓库里没有 recordings 目录；没有它，无线运行不会存 CSV）
+
+(3) 仿真环境
+    cd src/MINI_Upgrade_Kit/mini_ros_simulation/robotis_mini_mujoco
+    python3 -m venv .venv && .venv/bin/pip install -U "pip<25" && .venv/bin/pip install -r requirements.txt
+    cd -
+
+(4) 姿态识别（系统 python）
+    pip3 install --user --no-deps mediapipe==0.10.11
+    pip3 install --user absl-py attrs "flatbuffers>=2.0" "protobuf>=3.11,<4" opencv-contrib-python==4.10.0.84 sounddevice
+
+(5) 权限（之后重新登录，或在 Windows 执行 wsl --shutdown）
+    sudo usermod -aG video,dialout $USER
+
+注意：
+- mediapipe 必须加 --no-deps，因为它依赖的 jaxlib 没有 Python 3.8 版本。
+- 如果提示没有 scipy：sudo apt install python3-scipy
+- 每个新终端先执行：cd ~/ws_mini && source devel/setup.bash
+
+WSL2 的 USB 设备（笔记本摄像头、U2D2）用 usbipd-win 挂载，
+在 Windows PowerShell 里执行：
+    usbipd list                              查 BUSID
+    usbipd bind --busid <BUSID> --force      管理员，只做一次
+    usbipd attach --wsl --busid <BUSID>      每次重启或插拔后
+摄像头出现为 /dev/video0，U2D2 为 /dev/ttyUSB0。原生 Ubuntu 不需要这一步。
+
+
+==================================================
+4. 画面来源（camera_source）
+==================================================
+  0、1 ...            /dev/videoN 摄像头
+  win                 Windows 采集后经 TCP 5600 推给 WSL，画面默认转 180 度
+  http://、rtsp://    手机 IP 摄像头（如 DroidCam），断线自动重连
+  视频文件路径        按原速播放一次，Windows 文件写 /mnt/c/...
+
+[win] Windows 的 Python 要装 opencv-python，该摄像头不能处于 usbipd bind 状态。
+  先启动 launch，再在第二个终端执行：
+    cd ~/ws_mini
+    python.exe "$(wslpath -w vision/win_camera_sender.py)" 0 $(hostname -I | cut -d' ' -f1)
+  要传 WSL 的 IP，不要用 127.0.0.1（有时显示已连接却没有画面）。
+
+[手机] 竖着拿通常要加 rotate:=90 或 270。校园 Wi-Fi 可能隔离设备，
+  可让电脑连手机热点或家用路由器。
+
+[视频] 第一帧必须是全身站立的人。机器人站好、跟上第一帧并稳定 2 秒后才播放，
+  播完保持最后姿势。
+
+
+==================================================
+5. 运行仿真（先跑这个）
+==================================================
+笔记本摄像头：
+    roslaunch final_project mujoco_imitation.launch camera_source:=0
+手机：
+    roslaunch final_project mujoco_imitation.launch camera_source:=http://<手机IP>:4747/video rotate:=90
+视频：
+    roslaunch final_project mujoco_imitation.launch camera_source:=/mnt/c/路径/视频.mp4
+
+步骤：
+  1) 全身（肩、髋、膝、踝）入镜并站直，大腿与躯干轴线夹角不超过 30 度。
+  2) 连续 25 帧合格后，用 25 帧过渡到你的姿势，共约 2-4 秒。
+  3) 开始模仿。腿离开画面时，双腿一起保持不动。
+  4) 摄像头窗口按 q：退出模仿节点。
+     MuJoCo 窗口按 Backspace：复位机器人。
+     终端按 Ctrl+C：全部退出。
+
+窗口文字：
+  no person                            没看到人
+  stand with full body in view n/25    等待全身站立
+  starting n/25                        过渡中
+  tracking                             正在模仿
+  (legs not in view, holding)          腿没看全，腿保持
+  (video paused)                       视频停在第一帧
+  [support: double/l/r]                双脚 / 左脚 / 右脚支撑
+
+
+==================================================
+6. 真机首次校准（机器人悬空）
+==================================================
+U2D2 插电脑并挂进 WSL，机器人通电，停掉其他占用串口的程序。
+    source /opt/ros/noetic/setup.bash
+    cd ~/ws_mini/src/final_project/tools
+    python3 dxl_scan.py              只读，应找到 16 个舵机
+    python3 dxl_joint_test.py 1:10   ID 1 转 +10 度再转回
+    python3 dxl_pose_test.py zero    全部到 0 度：手臂水平、腿直、脚平
+
+结果写进 src/final_project/config/real_robot_calibration.yaml：
+    位置 = center + sign x 角度(rad) x 195.3786
+这台机器人的 ID 1、2 为 sign: -1，其余为 1，center 都是 512。
+换一台机器人必须重新校准。
+
+
+==================================================
+7. 安全规则（必读）
+==================================================
+1) 首次运行要悬空或扶住，人随时能拔电源。
+2) 正常退出会关闭力矩，机器人会软倒。按 Ctrl+C 前先扶住。
+3) 按 q 只停模仿，力矩仍然开着，还要按 Ctrl+C。
+4) 出现 UNPLUG THE POWER 时立刻拔电源。
+5) 默认只模仿手臂，确认正常后再加 imitate_legs:=true。
+6) 有线模式没有舵机过载检查，蹲起时尤其要有人看着。
+
+
+==================================================
+8. 有线真机
+==================================================
+可选，降低 U2D2 延迟：
+    echo 1 | sudo tee /sys/bus/usb-serial/devices/ttyUSB0/latency_timer
+先只模仿手臂：
+    roslaunch final_project real_imitation.launch camera_source:=0
+再全身：
+    roslaunch final_project real_imitation.launch camera_source:=0 imitate_legs:=true
+
+启动过程：读 16 个舵机 -> 目标设为当前位置 -> 开力矩 -> 上身调平 1.2 秒
+-> 起立（目标约 3 秒）-> 显示 ready, following。
+任意初始姿势都可以；膝盖抬不起来就关力矩退出。
+
+
+==================================================
+9. 无线真机
+==================================================
+9.1 机器人端（只需部署一次，改代码后重传）
+  U2D2 插回 Orange Pi。需要 Python 3.6+、numpy、PyYAML、dynamixel_sdk，
+  不需要 ROS。以下文件放在同一目录（例如 ~/robot_wireless）：
+    src/robot_receiver.py
+    src/leg_governor.py
+    src/motion_smoother.py
+    src/stand_up.py
+    src/mini_joints.py
+    config/real_robot_calibration.yaml
+  WSL 连不到 Windows 热点里的设备，所以从 Windows PowerShell 传
+  （命令是示例，未实测）：
+    cd \\wsl$\Ubuntu-20.04\home\<WSL用户名>\ws_mini\src\final_project
+    scp src/robot_receiver.py src/leg_governor.py src/motion_smoother.py src/stand_up.py src/mini_joints.py config/real_robot_calibration.yaml <用户>@<机器人IP>:~/robot_wireless/
+
+9.2 启动顺序
+  1) 电脑开热点，机器人连上，查到机器人 IP（可能会变）。
+  2) SSH 到机器人：
+       cd ~/robot_wireless && python3 robot_receiver.py
+     看到 waiting for the PC，此时力矩是关的。
+  3) 扶住机器人，在电脑上执行：
+       roslaunch final_project remote_imitation.launch robot_ip:=<机器人IP> camera_source:=0 imitate_legs:=true
+  4) 状态依次为 checking -> starting -> following，到 following 后开始跟随。
+
+  默认 transport:=windows，经 Windows 的 python.exe 转发 UDP，需要 Windows
+  已装 Python。原生 Ubuntu 用 transport:=direct。
+  改端口或口令时两端要一致：UDP 5700，口令 mini。
+  通信没有加密，只在自己的热点或可信网络里用。
+
+  由于同样的网络限制，机器人用 Windows 热点时，手机若也连这个热点，
+  WSL 多半收不到它的画面（推断，未实测）。
+  这时用笔记本摄像头、win 或视频文件。
+
+9.3 状态
+  waiting         等电脑连接
+  checking        自检
+  starting        起立
+  following       跟随
+  refused: ...    自检不过，未开力矩；按提示处理，重启电脑端程序
+  stalled         膝盖抬不动，停在原处，力矩仍开；扶住后停电脑端
+  fault: ...      触发保护，已发关力矩指令，接收程序退出；排除原因后重启
+
+9.4 断线与停止
+  - 0.5 秒没收到数据：保持姿势，力矩不关；恢复后继续。
+  - 电脑程序崩溃：新程序在 2 秒后可以接管；也可以扶住机器人，
+    在机器人端按 Ctrl+C 关力矩。
+  - 电脑端 Ctrl+C：机器人关力矩，接收程序回到等待。
+  - 机器人端 Ctrl+C 或关闭 SSH 窗口：关力矩并退出。
+  - 日志自动存为 ~/ws_mini/recordings/robot_日期_时间.csv
+    （位置、负载、电压、温度、已发目标、电脑目标）。
+
+
+==================================================
+10. 参数
+==================================================
+launch 参数，写法 名称:=值。
+“-” 表示启动文件没有这个参数；仿真膝限为 90 度、起始为微蹲。
+
+  camera_source     画面来源
+                    仿真 0，有线 win，无线 0
+  rotate            顺时针旋转 0/90/180/270
+                    仿真和有线 0（win 时 180），无线 0
+  imitate_legs      是否模仿腿
+                    仿真 true，有线 false，无线 false
+  balance_filter    重心过滤，三种都是 true
+  leg_stabilize     腿部去抖，三种都是 true
+  log_file          每帧数据存为 .npz，三种都默认为空（不存）
+  torso_lean        全程前倾角（度）
+                    仿真 -，有线 0，无线 0
+  squat_lean        下蹲时额外前倾（度，全蹲时）
+                    仿真 -，有线 4，无线 4
+  max_knee          膝最大弯曲（rad，2.25 约 129 度）
+                    仿真 -，有线 2.25，无线 2.25
+  start_pose        stand 直立 / default 微蹲
+                    仿真 -，有线 stand，无线 stand
+  startup_time      起立时间（秒）
+                    仿真 -，有线 3.0，无线在机器人端设
+  max_rise_speed    起立膝速上限（rad/s）
+                    仿真 -，有线 0.6，无线在机器人端设
+  max_joint_speed   关节限速（rad/s）
+                    仿真 -，有线 2.0，无线在机器人端设
+  leg_sync          大腿、踝跟随实测膝角
+                    仿真 -，有线 true，无线始终开
+  无线时，max_knee 和 start_pose 要与机器人端一致。
+
+robot_receiver.py 参数（默认值）：
+  --calibration       校准文件，默认同目录的 real_robot_calibration.yaml
+  --port 5700         UDP 端口
+  --key mini          口令
+  --start-pose stand  起始姿势
+  --startup-time 3    起立时间（秒）
+  --min-knee 30       膝盖最直角度（度）
+  --max-knee 2.25     膝盖最大弯曲（rad）
+  --max-speed 2.0     关节限速（rad/s）
+  --max-rise-speed 0.6  起立膝速上限（rad/s）
+  --smooth-omega 25   动作连续化（0 = 关）
+  --min-voltage 6.3   低电压阈值（V）
+  --link-timeout 0.5  断线判定（秒）
+  --rate 50           舵机写入频率（Hz）
+  --read-rate 25      舵机读取频率（Hz）
+
+
+==================================================
+11. 工作原理
+==================================================
+1) 识别：MediaPipe 单人，33 个点里取肩、肘、腕、髋、膝、踝共 12 个。
+
+2) 重定向：肢体方向换到人的躯干坐标系，用带限位的最小二乘求关节角。
+   肩限位 160 度（真 XL-320 约 150 度到头）；手臂每帧搜索范围 0.35 rad，防止翻转。
+   踝 = 大腿 + 膝，脚侧摆 = 髋侧摆，脚底平行于躯干。
+   平滑权重 0.3，每帧最多变 0.4 rad。两腿必须都可见才一起更新。
+
+3) 腿部去抖：One-Euro 滤波。静止 0.5 秒后锁定，偏离超过 0.10 rad 解锁，
+   差值平滑过渡。
+
+4) 重心过滤：
+   - 脚高差 >=10 mm、连续 3 帧且支撑腿接近伸直（下蹲量 <0.5 rad），
+     才判为单脚支撑；低于 5 mm 恢复双脚。
+   - 先移重心再抬腿，双脚留 10 mm、单脚留 8 mm 余量；
+     仍不安全就把腿收向默认站姿。
+   - 下蹲映射到机器人的全蹲（大腿 44.8 度、膝 128.6 度）；下去走直线，
+     起来走手摆记录的路径。单脚下蹲深度最多 0.3。
+   - 承重腿每次更新最多变 0.10 rad。仿真膝限 90 度，最多蹲到约 70%。
+
+5) 起立控制（真机）：
+   - 双膝限速 0.6 rad/s；膝目标最多领先实测 0.8 rad，防止突然弹直。
+   - 大腿和踝跟随实测膝角；躯干调平修正最多 0.2 rad（起立中 0.1）。
+   - 膝落后较多且 1.5 秒没有进展：保持 3 秒再试。无线模式第二次就停住（stalled）。
+   - 真机膝盖有最小弯曲：有线按起始姿势（stand 为 30 度），
+     无线按 --min-knee（默认 30 度）。
+
+6) 动作连续化：识别约 13-25 Hz，舵机写入 50 Hz，中间用插值加二阶滤波补齐。
+
+
+==================================================
+12. 保护
+==================================================
+  电压中位数 <6.3 V，连续 3 次（每秒 1 次）   有线：关力矩    无线：关力矩
+  任一舵机 >65 度C，连续 3 次                 有线：关力矩    无线：关力矩
+  1 秒没有完整舵机读数                        有线：关力矩    无线：关力矩
+  舵机过载 / 过热保护，连续 3 次读数          有线：不检查！  无线：关力矩
+  启动起立失败                   有线：关力矩退出    无线：停在原处，力矩开
+  电脑断线                       有线：不适用        无线：保持姿势，力矩开
+
+有线桥接在初始起立完成后才开始检查电压和温度。
+总线完全断开时，关力矩指令也到不了舵机，只能拔电源。
+
+
+==================================================
+13. 工具（src/final_project/tools/）
+==================================================
+  dxl_scan.py              扫描舵机（只读）
+  dxl_monitor.py           实时看在线、负载、电压、温度、错误（只读）
+  servo_errors.py          看错误；--reboot ID 清除保护（该舵机会失力，先扶住）
+  dxl_joint_test.py        单关节方向测试（会动）
+  dxl_pose_test.py         全身姿势测试（会动）
+  joint_test_plan.py       算出校准时的预期动作
+  record_pose.py           手摆机器人记录角度；回车打标记，q 回车结束
+  replay_commands.py       重放 .npz 指令，支持 --arms-only --start --end --speed
+  extract_bag.py           提取录制数据，供 analyze_run.py 使用
+  analyze_run.py           分析录制数据
+  record_windows.py        在 Windows 上录 MuJoCo 和摄像头窗口
+  export_mass_model.py     从 MuJoCo 模型导出质量参数
+  test_balance_filter.py   重心过滤仿真测试
+  test_leg_governor.py     起立控制仿真测试，需自备 .npz 录制
+  synthetic_human.py       测试用的合成人体，供其他脚本调用
+
+重心过滤测试（不需要摄像头和机器人）：
+    cd ~/ws_mini/src/MINI_Upgrade_Kit/mini_ros_simulation
+    robotis_mini_mujoco/.venv/bin/python3 ../../final_project/tools/test_balance_filter.py \
+        robotis_mini_description/urdf/mini_scene.xml ../../final_project/src \
+        ../../final_project/tools ../../final_project/config/mini_mass_model.json
+
+
+==================================================
+14. 常见问题
+==================================================
+没有 /dev/video0 或 /dev/ttyUSB0
+    重新 usbipd attach；U2D2 要用数据线。
+没有权限
+    加入 video、dialout 组后 wsl --shutdown。
+外接摄像头绿屏
+    改用 camera_source:=win。
+显示已连接但无画面
+    推流脚本传 WSL 的 IP。
+画面方向不对
+    改 rotate。
+一直不开始
+    退后、全身入镜、站直、光线充足。
+舵机扫不到
+    检查供电、3 针线、是否有别的程序占用串口。
+舵机保护 / 膝盖没力
+    断电重启或 servo_errors.py --reboot ID；查电压。
+低电压停机
+    充电或换 7.5 V 适配器。
+no reply from the robot
+    查 IP、同一网络、机器人端是否启动、端口和口令。
+Windows helper stopped
+    确认 WSL 里能运行 python.exe。
+无线没有 CSV
+    mkdir -p ~/ws_mini/recordings
+
+
+==================================================
+15. 已知限制
+==================================================
+1) 有线桥接没有过载检查。
+2) 平衡只看静态重心和关节角，没用 IMU；快速踢腿、推碰仍会倒。
+3) 不模仿弯腰；手臂做不出“上臂下垂、前臂向前”。
+4) 仿真膝限 90 度，真机约 129 度，深蹲效果不同。
+5) docs/ 中期报告是 10 月 31 日的旧状态，
+   下蹲、无线等以本文为准。
+6) BNO055 和头部摄像头目前没有使用。
+7) test_balance_filter.py（仿真，不含起立控制）里，深蹲和中蹲从 5f46139 起
+   在站起时会倒，81c4508 还站稳。原因是 5f46139 加入的手摆起立路径。
+   仿真启动文件也没有起立控制，可能一样。
+
+
+==================================================
+16. 更新记录（2026 年）
+==================================================
+  10-31  a6068ec、9bfb843、4c4b69a、2a59cfb
+                          首版：仿真、有线真机、README
+  11-27  52d7549          手机 / 网络摄像头、画面旋转
+  11-27  e1c971d、0684e44 机器人式下蹲、全蹲姿势、支撑判断、舵机监视
+  11-27  82b21d5          手臂稳定、catkin 导入修复
+  11-27  b847231          双腿一起更新或一起保持
+  11-29  90efac3          起立控制、视频输入、掉线保护
+  11-30  81c4508          肩部 160 度、下垂手臂稳定（来自 kiko 分支）
+  11-30  5f46139          无线、更稳的蹲起、任意姿势起立
+  11-30  7fb4c41          站立时躯干调平范围加大
+
+
+版权：src/MINI_Upgrade_Kit/ 及升级套件属于 KIMLAB；
+src/final_project/ 和 vision/ 的代码属于 Xiang Li 和 Sihan Du；
+ROBOTIS MINI 和 Dynamixel 是 ROBOTIS 公司的产品。

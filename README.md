@@ -285,6 +285,7 @@ In `src/final_project/tools/`:
 | `servo_errors.py` | Show errors; `--reboot ID` clears a shutdown (that servo loses torque: hold the robot) |
 | `dxl_joint_test.py` / `dxl_pose_test.py` | Single-joint direction / whole-body pose test (moves the robot) |
 | `joint_test_plan.py` | Expected motions for the calibration |
+| `imu_test.py` | BNO055 check on the robot: self-test, rate, noise; `--live` shows the tilt (moves no servos; run on the Orange Pi) |
 | `record_pose.py` | Record joint angles while posing by hand; Enter = mark, `q` Enter = finish |
 | `replay_commands.py` | Replay .npz commands (`--arms-only --start --end --speed`) |
 | `extract_bag.py` → `analyze_run.py` | Extract and analyze a recorded run |
@@ -327,7 +328,7 @@ robotis_mini_mujoco/.venv/bin/python3 ../../final_project/tools/test_balance_fil
 3. Bending at the waist is not imitated, and the arms cannot do "upper arm down, forearm forward".
 4. Knees stop at 90° in simulation and about 129° on the real robot, so deep squats differ.
 5. The midterm reports in `src/final_project/docs/` describe the state of October 31; where they differ, this README applies.
-6. The BNO055 and the head camera are not used yet.
+6. The BNO055 (I2C bus 1, address 0x28) works, checked with `imu_test.py` on 2026-12-01, but the control does not use it yet. The head camera is not used either.
 7. In simulation of the real-robot control, lifting a leg right after a deep squat is borderline: it fell in 1 of 2 test runs with the current torso leveling limit.
 8. On the real robot the leg servos see about 5 V while the knees push hard, with 6.7 V or more still at the arm servos (measured 2026-11-30). Standing up from a full squat can stall for lack of knee torque; check the leg cables and supply.
 
@@ -345,6 +346,7 @@ robotis_mini_mujoco/.venv/bin/python3 ../../final_project/tools/test_balance_fil
 | 11-30 | 5f46139 | Wireless robot, smoother squats, stand-up from any pose |
 | 11-30 | 7fb4c41 | More torso leveling while standing |
 | 11-30 | 90f7cb8 | Hand-posed stand-up path only on the real robot |
+| 12-01 | – | IMU check tool, robot Wi-Fi reconnect script, Chinese notes |
 
 ## Copyright
 
