@@ -26,6 +26,7 @@
     <param name="imitate_legs" value="$(arg imitate_legs)"/>
     <param name="balance_filter" value="$(arg balance_filter)"/>
     <param name="leg_stabilize" value="$(arg leg_stabilize)"/>
+    <param name="rise_path" value="false"/>
     <param name="model_path" value="$(arg model_path)"/>
     <param name="log_file" value="$(arg log_file)"/>
   </node>

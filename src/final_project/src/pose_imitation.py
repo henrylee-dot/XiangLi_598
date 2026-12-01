@@ -180,7 +180,9 @@ def main():
                 '~mass_model', os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                             '..', 'config', 'mini_mass_model.json'))),
             # knee flexion limit: 90 deg in the MuJoCo model, ~129 deg on the real robot
-            max_knee=rospy.get_param('~max_knee', 1.5708))
+            max_knee=rospy.get_param('~max_knee', 1.5708),
+            # hand-posed path while standing up: real robot only (needs leg_governor.py)
+            rise_path=rospy.get_param('~rise_path', False))
     logger = FrameLogger(log_file) if log_file else None
     # s between following the first video frame and playing the video
     video_settle = rospy.get_param('~video_settle', 2.0)

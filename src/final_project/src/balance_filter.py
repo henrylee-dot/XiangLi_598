@@ -120,7 +120,7 @@ class BalanceFilter:
                  max_shift=(0.5, 0.3), shift_step=0.03, max_support_flex=0.52,
                  max_leg_step=0.10, squat_full=1.22, squat_pose=(0.782, 2.244),
                  max_knee=1.5708, max_single_squat=0.3, max_stance_squat=0.5,
-                 lift_frames=3):
+                 lift_frames=3, rise_path=False):
         self.model = MassModel(model_path)
         self.contact_tol = contact_tol      # foot counts as on the ground below this height
         self.lift_enter = lift_enter        # foot height that starts single support
@@ -152,6 +152,10 @@ class BalanceFilter:
         self.lift_count = 0
         # Going down follows the straight line to squat_pose, coming up the hand-posed path
         # (squat_thigh). Direction from the squat depth with some hysteresis
+        # (only with the stand-up control of the real robot, leg_governor.py: without it, as in
+        # the simulator, the robot falls while rising on that path)
+        self.rise_path = rise_path
+        self.direction = 0.0                  # 0 = going down, 1 = coming up
         self.rise_mix = 0.0                   # 0 = down path, 1 = up path
         self.rising, self.depth_ref = False, 0.0
         self.shift = np.zeros(2)
@@ -214,7 +218,9 @@ class BalanceFilter:
             self.depth_ref = max(self.depth_ref, depth)
             if self.depth_ref > 0.35 and depth < self.depth_ref - 0.05:  # out of a real squat
                 self.rising, self.depth_ref = True, depth
-        self.rise_mix += float(np.clip((1.0 if self.rising else 0.0) - self.rise_mix, -0.2, 0.4))
+        up = 1.0 if self.rising else 0.0
+        self.direction += float(np.clip(up - self.direction, -0.2, 0.4))
+        self.rise_mix = self.direction if self.rise_path else 0.0
 
     def cap_squat(self, q, legs):
         """Robot squat on the given (loaded) legs; ankle re-derived to keep soles flat.
@@ -410,7 +416,7 @@ class BalanceFilter:
         final = self.analyze(q)
         self.info = dict(stance=self.stance or 'double', shift=self.shift.copy(),
                          swing_w=swing_w, legs_w=legs_w, squat_depth=squat_depth,
-                         down=0.0 if self.stance else (1.0 - self.rise_mix) * squat_depth,
+                         down=0.0 if self.stance else (1.0 - self.direction) * squat_depth,
                          margin=final['margin'],
                          com=final['com'])
         return q

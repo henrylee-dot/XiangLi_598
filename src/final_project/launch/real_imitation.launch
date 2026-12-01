@@ -42,6 +42,7 @@
     <param name="imitate_legs" value="$(arg imitate_legs)"/>
     <param name="balance_filter" value="$(arg balance_filter)"/>
     <param name="leg_stabilize" value="$(arg leg_stabilize)"/>
+    <param name="rise_path" value="true"/>
     <param name="torso_lean" value="$(arg torso_lean)" type="double"/>
     <param name="squat_lean" value="$(arg squat_lean)" type="double"/>
     <param name="max_knee" value="$(arg max_knee)"/>
