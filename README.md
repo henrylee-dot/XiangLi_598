@@ -169,18 +169,21 @@ Plug the U2D2 back into the Orange Pi. It needs Python 3.6+, numpy, PyYAML and d
 
 - from `src/final_project/src/`: `robot_receiver.py`, `leg_governor.py`, `motion_smoother.py`, `stand_up.py`, `mini_joints.py`
 - from `src/final_project/config/`: `real_robot_calibration.yaml`
+- optional, from `src/final_project/tools/`: `dxl_scan.py`, `servo_errors.py`, `record_pose.py` (they also run on the Orange Pi)
+- if `import serial` fails and the robot has no internet access: copy the `serial` folder from the PC (`/usr/lib/python3/dist-packages/serial`) into the same folder
 
 WSL cannot reach devices on the Windows hotspot, so copy from Windows (example, untested; adjust the distribution name):
 
 ```powershell
 cd \\wsl$\Ubuntu-20.04\home\<wsl-user>\ws_mini\src\final_project
 scp src/robot_receiver.py src/leg_governor.py src/motion_smoother.py src/stand_up.py src/mini_joints.py config/real_robot_calibration.yaml <user>@<robot-ip>:~/robot_wireless/
+scp tools/dxl_scan.py tools/servo_errors.py tools/record_pose.py <user>@<robot-ip>:~/robot_wireless/
 ```
 
 ### 8.2 Start order
 
-1. Turn on the PC's hotspot, connect the robot, and find its IP (it may change).
-2. SSH into the robot and run `cd ~/robot_wireless && python3 robot_receiver.py`. Wait for `waiting for the PC`; torque is off.
+1. Turn on the PC's hotspot, connect the robot, and find its IP (`hostname -I` on the robot, or the device list of the Windows hotspot). It may change after every reconnect.
+2. SSH into the robot, check the servos with `python3 servo_errors.py` (all should show `error 0`, `goal torque 1023`), and run `cd ~/robot_wireless && python3 robot_receiver.py`. Wait for `waiting for the PC`; torque is off.
 3. Hold the robot and run on the PC:
    ```bash
    roslaunch final_project remote_imitation.launch robot_ip:=<robot-ip> camera_source:=0 imitate_legs:=true
@@ -225,6 +228,7 @@ scp src/robot_receiver.py src/leg_governor.py src/motion_smoother.py src/stand_u
 | `torso_lean` | – | 0 | 0 | Constant forward torso pitch (deg) |
 | `squat_lean` | – | 4 | 4 | Extra forward pitch going down (deg at full depth) |
 | `max_knee` | – | 2.25 | 2.25 | Maximum knee bend (rad, about 129°) |
+| `rise_path` | fixed off | fixed on | fixed on | Hand-posed path while standing up; set in the launch files, not an argument |
 | `start_pose` | – | stand | stand | `stand` = upright, `default` = crouched |
 | `startup_time` | – | 3.0 | robot side | Stand-up time (s) |
 | `max_rise_speed` | – | 0.6 | robot side | Knee speed limit while rising (rad/s) |
@@ -246,7 +250,7 @@ scp src/robot_receiver.py src/leg_governor.py src/motion_smoother.py src/stand_u
 4. **Center-of-mass filter**:
    - Single support requires a foot height difference of at least 10 mm for 3 frames in a row and a nearly straight stance leg (human squat < 0.5 rad); below 5 mm it returns to double support.
    - Weight shifts before the leg lifts, with a margin of 10 mm (double) or 8 mm (single); if still unsafe, the legs blend toward the default stance.
-   - Squats map onto the robot's own full squat (thigh 44.8°, knee 128.6°): straight line down, hand-posed path up. Single-leg squat depth is at most 0.3.
+   - Squats map onto the robot's own full squat (thigh 44.8°, knee 128.6°): straight line down; up along a hand-posed path on the real robot, straight line in simulation (the path needs the stand-up control below). Single-leg squat depth is at most 0.3.
    - Loaded legs change at most 0.10 rad per update. With the 90° knee limit the simulation squats to about 70%.
 5. **Stand-up control** (real robot):
    - Knees rise at most 0.6 rad/s, and their goals lead the measured angle by at most 0.8 rad so they do not snap open.
@@ -324,7 +328,8 @@ robotis_mini_mujoco/.venv/bin/python3 ../../final_project/tools/test_balance_fil
 4. Knees stop at 90° in simulation and about 129° on the real robot, so deep squats differ.
 5. The midterm reports in `src/final_project/docs/` describe the state of October 31; where they differ, this README applies.
 6. The BNO055 and the head camera are not used yet.
-7. In `test_balance_filter.py` (simulation, no stand-up control) the deep and medium squats fall while standing up since 5f46139; they stayed upright in 81c4508. Cause: the hand-posed stand-up path added in 5f46139; with that path disabled both stay upright. The stand-up control runs only in the real-robot bridges, so the simulation launch file may show the same.
+7. In simulation of the real-robot control, lifting a leg right after a deep squat is borderline: it fell in 1 of 2 test runs with the current torso leveling limit.
+8. On the real robot the leg servos see about 5 V while the knees push hard, with 6.7 V or more still at the arm servos (measured 2026-11-30). Standing up from a full squat can stall for lack of knee torque; check the leg cables and supply.
 
 ## 15. Changelog
 
@@ -339,9 +344,10 @@ robotis_mini_mujoco/.venv/bin/python3 ../../final_project/tools/test_balance_fil
 | 11-30 | 81c4508 | 160° shoulders, stable lowered arms (from branch `kiko`) |
 | 11-30 | 5f46139 | Wireless robot, smoother squats, stand-up from any pose |
 | 11-30 | 7fb4c41 | More torso leveling while standing |
+| 11-30 | 90f7cb8 | Hand-posed stand-up path only on the real robot |
 
 ## Copyright
 
-- **Robot upgrade kit — © KIMLAB (Kinetic Intelligent Machine LAB).** The kit design, the assembly video and manual, and everything under `src/MINI_Upgrade_Kit/` (copied from [uiuckimlab/MINI_Upgrade_Kit](https://github.com/uiuckimlab/MINI_Upgrade_Kit)) belong to KIMLAB and remain under the licenses declared there (e.g. Apache 2.0 for `mini_ros_hardware`, BSD for `MINI_CAD`). Only the assignment-2 edits inside that folder are by Xiang Li.
-- **Code — © Xiang Li.** The code in `src/final_project/` and `vision/` was written by Xiang Li.
+- **Robot upgrade kit — © KIMLAB (Kinetic Intelligent Machine LAB).** The kit design, the assembly video and manual, and everything under `src/MINI_Upgrade_Kit/` (copied from [uiuckimlab/MINI_Upgrade_Kit](https://github.com/uiuckimlab/MINI_Upgrade_Kit)) belong to KIMLAB and remain under the licenses declared there (e.g. Apache 2.0 for `mini_ros_hardware`, BSD for `MINI_CAD`). Only the edits made for this course inside that folder are ours: the assignment-2 edits by Xiang Li and the extended shoulder range of the MuJoCo model by Sihan Du.
+- **Code — © Xiang Li and Sihan Du.** The code in `src/final_project/` and `vision/` was written by Xiang Li, except the arm retargeting (elbow limits, continuous arm solution, shoulder range and lowered-arm handling in `pose_retarget.py`) and the catkin import fix, which were written by Sihan Du (GitHub: Kiko-510; branch `kiko`, commits e521730 and 4d18c49; on main 82b21d5 and 81c4508).
 - ROBOTIS MINI and Dynamixel are products of ROBOTIS.
