@@ -18,7 +18,7 @@ import time
 import uuid
 
 import rospy
-from sensor_msgs.msg import JointState
+from sensor_msgs.msg import Imu, JointState
 from std_msgs.msg import Float32MultiArray
 from trajectory_msgs.msg import JointTrajectory
 
@@ -98,6 +98,11 @@ class RemoteBridge:
         self.js_pub = rospy.Publisher('/robotis_mini/joint_states', JointState, queue_size=1)
         self.status_pub = rospy.Publisher('/robotis_mini/servo_status', Float32MultiArray,
                                           queue_size=1)
+        self.imu_pub = rospy.Publisher('/robotis_mini/imu', Imu, queue_size=1)
+        self.tilt_pub = rospy.Publisher('/robotis_mini/imu_tilt', Float32MultiArray,
+                                        queue_size=1)
+        self.stabilizer_pub = rospy.Publisher('/robotis_mini/imu_stabilizer',
+                                              Float32MultiArray, queue_size=1)
         transport = rospy.get_param('~transport', 'windows')
         self.link = ViaWindows(ip, port) if transport == 'windows' else Direct(ip, port)
         rospy.Subscriber('/robotis_mini/whole_body_controller/command', JointTrajectory,
@@ -105,7 +110,7 @@ class RemoteBridge:
         threading.Thread(target=self.receive_loop, daemon=True).start()
         rospy.loginfo("remote_bridge: sending to %s:%d (%s)", ip, port, transport)
 
-    def record(self, status, state, sent):
+    def record(self, status, state, sent, imu):
         """Every reply of the robot goes to a CSV: no separate rosbag needed."""
         if self.log is None:
             return
@@ -113,12 +118,22 @@ class RemoteBridge:
             self.names = list(state)
             self.log.write(','.join(['t', 'status'] + ['%s_%s' % (k, n) for k in (
                 'pos', 'load', 'volt', 'temp') for n in self.names]
-                + ['sent_' + n for n in JOINT_NAMES] + ['goal_' + n for n in JOINT_NAMES]) + '\n')
+                + ['sent_' + n for n in JOINT_NAMES] + ['goal_' + n for n in JOINT_NAMES]
+                + ['imu_ax', 'imu_ay', 'imu_az', 'imu_gx', 'imu_gy', 'imu_gz',
+                   'imu_tilt_a', 'imu_tilt_b', 'imu_rate_roll', 'imu_rate_pitch',
+                   'imu_desired_roll', 'imu_desired_pitch', 'imu_correction_roll',
+                   'imu_correction_pitch']) + '\n')
         goal = self.goal or {}
         row = ['%.3f' % time.time(), status.split(':')[0]]
         row += ['%g' % state[n][k] for k in range(4) for n in self.names]
         row += ['%g' % v for v in (sent if len(sent) == 16 else [float('nan')] * 16)]
         row += ['%.4f' % goal.get(n, float('nan')) for n in JOINT_NAMES]
+        values = ((imu.get('accel', []) + imu.get('gyro', []) + imu.get('tilt', []))
+                  if imu else [])
+        row += ['%g' % v for v in (values if len(values) == 8 else [float('nan')] * 8)]
+        stabilizer = imu.get('stabilizer', []) if imu else []
+        row += ['%g' % v for v in (stabilizer if len(stabilizer) == 6
+                                   else [float('nan')] * 6)]
         self.log.write(','.join(row) + '\n')
         self.log.flush()
 
@@ -153,13 +168,30 @@ class RemoteBridge:
                 rospy.set_param('/real_robot_bridge/starting', status != 'following')
             if len(state) == 16:
                 names = list(state)
-                self.record(status, state, m.get('sent') or [])
+                imu = m.get('imu')
+                self.record(status, state, m.get('sent') or [], imu)
                 js = JointState(name=names, position=[state[n][0] for n in names],
                                 effort=[state[n][1] for n in names])
                 js.header.stamp = rospy.Time.now()
                 self.js_pub.publish(js)
                 self.status_pub.publish(Float32MultiArray(
                     data=[state[n][k] for k in (2, 3) for n in names]))
+                if imu and all(len(imu.get(k, [])) == n for k, n in (
+                        ('accel', 3), ('gyro', 3), ('tilt', 2))):
+                    stamp = rospy.Time.now()
+                    msg = Imu()
+                    msg.header.stamp = stamp
+                    msg.header.frame_id = 'bno055_sensor'
+                    msg.orientation_covariance[0] = -1.0
+                    msg.linear_acceleration.x, msg.linear_acceleration.y, \
+                        msg.linear_acceleration.z = imu['accel']
+                    msg.angular_velocity.x, msg.angular_velocity.y, \
+                        msg.angular_velocity.z = imu['gyro']
+                    self.imu_pub.publish(msg)
+                    self.tilt_pub.publish(Float32MultiArray(data=imu['tilt']))
+                    if len(imu.get('stabilizer', [])) == 6:
+                        self.stabilizer_pub.publish(Float32MultiArray(
+                            data=imu['stabilizer']))
 
     def run(self):
         rate = rospy.Rate(self.rate)
