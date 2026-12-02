@@ -18,12 +18,17 @@ camera -> MediaPipe pose -> retargeting (16 joints) -> leg stabilizer -> center-
 
 **Contents:** [Layout](#layout) · [1 Hardware](#1-hardware) · [2 Installation](#2-installation) · [3 Camera sources](#3-camera-sources) · [4 Simulation](#4-run-the-simulation-start-here) · [5 Calibration](#5-first-time-calibration-of-the-real-robot) · [6 Safety](#6-safety-rules) · [7 Wired robot](#7-wired-real-robot) · [8 Wireless robot](#8-wireless-real-robot) · [9 Parameters](#9-parameters) · [10 How it works](#10-how-it-works) · [11 Protection](#11-protection) · [12 Tools](#12-tools) · [13 Troubleshooting](#13-troubleshooting) · [14 Known limitations](#14-known-limitations) · [15 Changelog](#15-changelog) · [Copyright](#copyright)
 
+## Control panel (no terminal)
+
+After installation, run `./control_panel/install_shortcut.sh` once, then double-click **MINI Control Panel**. Use the browser page to start the simulation or the robot, stream the Windows camera, record, start the wireless receiver and run the servo tools. Its Stop button lowers the real robot into a crouch before torque goes off. See [`control_panel/README.md`](control_panel/README.md).
+
 ## Layout
 
 | Path | Contents |
 |---|---|
 | `src/final_project/` | Final project ROS package: imitation node, retargeting, safety filter, wired / wireless robot bridges, launch files, tools, report sources (`docs/`) |
 | `vision/` | Standalone MediaPipe skeleton script (`human_pose.py`), Windows camera streamer (`win_camera_sender.py`), pose model |
+| `control_panel/` | Browser control panel: start, stop and record runs without a terminal |
 | `src/MINI_Upgrade_Kit/` | Copy of [uiuckimlab/MINI_Upgrade_Kit](https://github.com/uiuckimlab/MINI_Upgrade_Kit) (branch `assn2`) with assignment-2 changes and an extended shoulder range in the MuJoCo model; provides the robot model and the MuJoCo / Gazebo simulators |
 
 ## 1. Hardware

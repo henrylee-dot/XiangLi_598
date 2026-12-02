@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MINI Control Panel</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230f766e'/><circle cx='16' cy='9' r='4' fill='white'/><rect x='11' y='14' width='10' height='9' rx='2' fill='white'/></svg>">
+<style>
+:root{
+  --bg:#f6f7f8;--surface:#fff;--surface2:#f1f3f4;--border:#e2e5e8;--text:#16191d;--muted:#5f6870;
+  --primary:#0f766e;--primary-h:#0b5f58;--danger:#c2261d;--danger-h:#a11e16;--warn:#b45309;--ok:#15803d;
+  --radius:10px;--font:system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,"Ubuntu Mono",monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f1214;--surface:#171b1e;--surface2:#1e2326;--border:#2a3034;--text:#e7eaec;--muted:#98a1a8;
+  --primary:#2dd4bf;--primary-h:#5eead4;--danger:#ef4444;--danger-h:#f87171;--warn:#f59e0b;--ok:#4ade80;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 var(--font)}
+header{position:sticky;top:0;z-index:10;background:var(--surface);border-bottom:1px solid var(--border);
+  display:flex;align-items:center;gap:14px;padding:10px 20px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;font-weight:650;font-size:15px}
+.brand svg{width:26px;height:26px}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;
+  background:var(--surface2);border:1px solid var(--border);font-size:12.5px;color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.err{background:var(--danger)}
+.dot.live{background:var(--ok);box-shadow:0 0 0 0 var(--ok);animation:pulse 1.6s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 60%,transparent)}100%{box-shadow:0 0 0 7px transparent}}
+.spacer{flex:1}
+button{font:inherit;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);
+  padding:8px 14px;cursor:pointer;font-weight:550;transition:background .15s,border-color .15s}
+button:hover:not(:disabled){border-color:var(--muted)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+button.primary:hover:not(:disabled){background:var(--primary-h)}
+@media (prefers-color-scheme:dark){button.primary{color:#04201d}}
+button.stop{background:var(--warn);border-color:var(--warn);color:#fff}
+button.estop{background:var(--danger);border-color:var(--danger);color:#fff;font-weight:700;letter-spacing:.02em;padding:9px 16px}
+button.estop:hover{background:var(--danger-h)}
+main{max-width:1280px;margin:0 auto;padding:18px 20px 40px;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:16px}
+@media (max-width:980px){main{grid-template-columns:1fr}}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px}
+.card h2{margin:0 0 2px;font-size:15px;font-weight:650;display:flex;align-items:center;gap:8px}
+.card .sub{margin:0 0 14px;color:var(--muted);font-size:13px}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:14px}
+.seg button{padding:10px 8px;text-align:left;line-height:1.25}
+.seg button small{display:block;font-weight:400;color:var(--muted);font-size:12px;margin-top:2px}
+.seg button.on{border-color:var(--primary);background:color-mix(in srgb,var(--primary) 10%,var(--surface));box-shadow:inset 0 0 0 1px var(--primary)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px}
+.grid .full{grid-column:1/-1}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted);font-weight:550}
+input[type=text],input[type=number],select{font:inherit;color:var(--text);background:var(--surface2);border:1px solid var(--border);
+  border-radius:7px;padding:7px 9px;width:100%}
+input:focus,select:focus{outline:2px solid color-mix(in srgb,var(--primary) 45%,transparent);outline-offset:0}
+.toggles{display:flex;flex-wrap:wrap;gap:8px 18px;margin:12px 0 4px}
+.tg{display:flex;align-items:center;gap:7px;cursor:pointer;font-size:13.5px}
+.tg input{width:16px;height:16px;accent-color:var(--primary)}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;align-items:center}
+.hold{display:flex;gap:9px;align-items:flex-start;margin-top:14px;padding:10px 12px;border-radius:8px;
+  background:color-mix(in srgb,var(--warn) 10%,var(--surface));border:1px solid color-mix(in srgb,var(--warn) 35%,var(--border));font-size:13px}
+.hold input{margin-top:2px;width:16px;height:16px;accent-color:var(--warn)}
+.alert{display:none;margin:0;padding:12px 20px;background:var(--danger);color:#fff;font-weight:650}
+.tele{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.metric{background:var(--surface2);border-radius:8px;padding:10px 12px}
+.metric .k{font-size:12px;color:var(--muted)}
+.metric .v{font-size:20px;font-weight:650;font-variant-numeric:tabular-nums;margin-top:2px}
+.rows{display:flex;flex-direction:column;gap:10px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.row .name{flex:1;min-width:150px}
+.row .name b{display:block;font-weight:600}
+.row .name span{color:var(--muted);font-size:12.5px}
+.state{font-size:12px;color:var(--muted);min-width:76px}
+.state.on{color:var(--ok);font-weight:600}
+.log{background:#0d1012;color:#d6dde2;font:12px/1.5 var(--mono);border-radius:8px;height:430px;overflow:auto;padding:10px 12px;white-space:pre-wrap;word-break:break-word}
+.log .l{display:flex;gap:8px}.log .t{color:#6b7680;flex:none}.log .s{color:#7dd3c8;flex:none;min-width:64px}
+.log .warn .x{color:#fbbf24}.log .error .x{color:#f87171}.log .cmd .x{color:#93c5fd}
+.logbar{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
+.logbar select{width:auto}
+.hint{color:var(--muted);font-size:12.5px;margin:8px 0 0}
+code{font-family:var(--mono);font-size:12px;background:var(--surface2);padding:1px 5px;border-radius:4px}
+.hide{display:none!important}
+details summary{cursor:pointer;color:var(--muted);font-size:13px;margin-top:12px}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:9px 16px;border-radius:8px;
+  font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw}
+.toast.show{opacity:1}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--primary)"/><circle cx="16" cy="9" r="4" fill="#fff"/><rect x="11" y="14" width="10" height="8" rx="2" fill="#fff"/><rect x="11" y="23" width="3.5" height="5" rx="1" fill="#fff"/><rect x="17.5" y="23" width="3.5" height="5" rx="1" fill="#fff"/></svg>
+    MINI Control Panel
+  </div>
+  <span class="pill" id="phasePill"><span class="dot" id="phaseDot"></span><span id="phaseText">Connecting…</span></span>
+  <span class="pill" id="envPill" title="Environment checks"><span class="dot" id="envDot"></span><span id="envText">—</span></span>
+  <div class="spacer"></div>
+  <button class="stop" id="btnStop" disabled title="Space bar. Pauses imitation, lowers the robot into a crouch, then turns torque off">Stop (safe crouch)</button>
+  <button class="estop" id="btnEstop" title="Turns torque off immediately. The robot collapses: hold it.">EMERGENCY STOP</button>
+</header>
+<p class="alert" id="alert"></p>
+
+<main>
+<div class="col">
+  <section class="card">
+    <h2>Run</h2>
+    <p class="sub">Starts the matching launch file. Same as <code>roslaunch final_project …</code> in a terminal.</p>
+    <div class="seg" id="modeSeg">
+      <button data-mode="sim">Simulation<small>MuJoCo, no hardware</small></button>
+      <button data-mode="wired">Wired robot<small>U2D2 plugged into this PC</small></button>
+      <button data-mode="wireless">Wireless robot<small>Wi-Fi to the Orange Pi</small></button>
+    </div>
+    <div class="grid">
+      <label class="f">Camera
+        <select id="camKind">
+          <option value="dev">Camera on this PC (/dev/video)</option>
+          <option value="win">Windows camera (streamer)</option>
+          <option value="url">Phone / network camera</option>
+          <option value="file">Video file</option>
+        </select>
+      </label>
+      <label class="f" id="camValWrap">Device
+        <select id="camDev"></select>
+        <input type="text" id="camText" class="hide" placeholder="">
+      </label>
+      <label class="f">Image rotation
+        <select id="rotate">
+          <option value="auto">Default for this camera</option>
+          <option value="0">0°</option><option value="90">90° (phone upright)</option>
+          <option value="180">180°</option><option value="270">270°</option>
+        </select>
+      </label>
+      <label class="f wl">Robot IP
+        <input type="text" id="robotIp" placeholder="e.g. 192.168.137.42">
+      </label>
+      <label class="f wl">Network path
+        <select id="transport">
+          <option value="windows">Through Windows (WSL2 + Windows hotspot)</option>
+          <option value="direct">Direct UDP (native Ubuntu)</option>
+        </select>
+      </label>
+    </div>
+    <div class="toggles">
+      <label class="tg"><input type="checkbox" id="imitateLegs"> Imitate legs</label>
+      <label class="tg"><input type="checkbox" id="balanceFilter"> Balance filter</label>
+      <label class="tg"><input type="checkbox" id="legStabilize"> Leg stabilizer</label>
+      <label class="tg"><input type="checkbox" id="logData"> Save per-frame data (.npz)</label>
+    </div>
+    <label class="hold" id="holdBox"><input type="checkbox" id="holdOk">
+      <span><b>I am holding or suspending the robot.</b> On first runs keep someone ready to unplug the power. Start with legs off until the arms work.</span></label>
+    <div class="actions">
+      <button class="primary" id="btnStart">Start</button>
+      <span class="hint" id="startHint"></span>
+    </div>
+    <details>
+      <summary>Stop behavior</summary>
+      <p class="hint">On the real robot, <b>Stop</b> pauses imitation, lowers the robot along its own squat path into a crouch, waits until the knees get there, then turns torque off, so it settles from low down instead of falling from standing. <b>Emergency stop</b> turns torque off at once.</p>
+      <div class="grid" style="margin-top:10px">
+        <label class="f">Crouch knee bend (degrees)
+          <input type="number" id="crouchKnee" min="50" max="110" step="5">
+        </label>
+      </div>
+      <p class="hint">In simulation Stop just closes the run. In the camera window <code>q</code> still quits imitation and Backspace in MuJoCo resets the robot.</p>
+    </details>
+  </section>
+
+  <section class="card wl-card">
+    <h2>Robot receiver <span class="pill" style="font-weight:500">wireless only</span></h2>
+    <p class="sub">Starts <code>robot_receiver.py</code> on the Orange Pi over SSH. Start it before the wireless run. Needs SSH key login (no password prompt).</p>
+    <div class="grid">
+      <label class="f">Robot login
+        <input type="text" id="sshTarget" placeholder="user@192.168.137.42">
+      </label>
+      <label class="f">SSH program
+        <select id="sshCmd">
+          <option value="ssh.exe">Windows ssh.exe (robot on the Windows hotspot)</option>
+          <option value="ssh">Linux ssh</option>
+        </select>
+      </label>
+      <label class="f">Folder on the robot
+        <input type="text" id="robotDir" placeholder="~/robot_wireless">
+      </label>
+      <label class="f">Extra options
+        <input type="text" id="recvArgs" placeholder="e.g. --start-pose stand">
+      </label>
+    </div>
+    <div class="actions">
+      <button id="btnRecvStart">Start receiver</button>
+      <button id="btnRecvStop">Stop receiver</button>
+      <span class="state" id="stReceiver">off</span>
+    </div>
+    <p class="hint">Stopping the receiver turns torque off on the robot. Stop the run first so the robot crouches.</p>
+  </section>
+</div>
+
+<div class="col">
+  <section class="card">
+    <h2>Robot status</h2>
+    <p class="sub" id="teleSub">Live readings appear while a run is active.</p>
+    <div class="tele">
+      <div class="metric"><div class="k">Bus voltage</div><div class="v" id="tVolt">—</div></div>
+      <div class="metric"><div class="k">Max servo temp</div><div class="v" id="tTemp">—</div></div>
+      <div class="metric"><div class="k">Left knee</div><div class="v" id="tLk">—</div></div>
+      <div class="metric"><div class="k">Right knee</div><div class="v" id="tRk">—</div></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Camera &amp; recording</h2>
+    <p class="sub">Each run gets its own folder in <code>recordings/</code>. Current: <code id="recDir">none yet</code></p>
+    <div class="rows">
+      <div class="row">
+        <div class="name"><b>Windows camera streamer</b><span>For USB cameras that can't go through usbipd. Choose "Windows camera" above, start the run, then start this.</span></div>
+        <input type="number" id="winCamIdx" min="0" max="9" style="width:64px" title="Windows camera index">
+        <button id="btnCamStart">Start</button><button id="btnCamStop">Stop</button>
+        <span class="state" id="stCamera">off</span>
+      </div>
+      <div class="row">
+        <div class="name"><b>Robot data (rosbag)</b><span>Joint angles, commands, servo status, torso pose. Saved as <code>robot.bag</code>, then extracted to <code>.npz</code>.</span></div>
+        <button id="btnBagStart">Record</button><button id="btnBagStop">Stop</button>
+        <span class="state" id="stBag">off</span>
+      </div>
+      <div class="row">
+        <div class="name"><b>Screen recording</b><span>MuJoCo and camera windows side by side (<code>record_windows.py</code>). Set both windows to always-on-top.</span></div>
+        <input type="number" id="recFps" min="5" max="30" style="width:64px" title="Frames per second">
+        <button id="btnScrStart">Record</button><button id="btnScrStop">Stop</button>
+        <span class="state" id="stScreen">off</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Servo tools</h2>
+    <p class="sub">Wired setup only (U2D2 on this PC). They can't run while a wired run is using the port.</p>
+    <div class="actions" style="margin-top:0">
+      <button data-tool="dxl_scan">Scan servos</button>
+      <button data-tool="servo_errors">Show errors</button>
+      <button data-tool="dxl_monitor">Live monitor</button>
+      <button id="btnToolStop">Stop tool</button>
+      <span class="state" id="stTool">off</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Log</h2>
+    <div class="logbar">
+      <select id="logFilter">
+        <option value="">All output</option><option value="warn">Warnings and errors</option>
+        <option value="run">Run only</option><option value="panel">Panel actions</option>
+      </select>
+      <label class="tg"><input type="checkbox" id="autoScroll" checked> Follow</label>
+      <div class="spacer"></div>
+      <button id="btnClear">Clear view</button>
+    </div>
+    <div class="log" id="log" role="log" aria-live="polite"></div>
+  </section>
+</div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let mode = 'sim', status = null, lastLog = 0, logLines = [], settingsLoaded = false;
+
+function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),3500); }
+async function api(path, body){
+  const r = await fetch(path, body===undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const j = await r.json().catch(()=>({error:'bad response'}));
+  if (!r.ok || j.error){ toast(j.error || ('error '+r.status)); throw new Error(j.error); }
+  return j;
+}
+
+// ---------- camera source
+const CAM_PLACEHOLDER = {url:'http://192.168.1.20:4747/video', file:'/mnt/c/Users/me/Videos/dance.mp4'};
+function camKindChanged(){
+  const k=$('camKind').value, dev=k==='dev', txt=k==='url'||k==='file';
+  $('camDev').classList.toggle('hide', !dev);
+  $('camText').classList.toggle('hide', !txt);
+  $('camValWrap').classList.toggle('hide', k==='win');
+  $('camValWrap').firstChild.textContent = dev ? 'Device' : k==='url' ? 'Stream URL' : 'Video file path';
+  if (txt) $('camText').placeholder = CAM_PLACEHOLDER[k];
+}
+function cameraSource(){
+  const k=$('camKind').value;
+  if (k==='win') return 'win';
+  if (k==='dev') return $('camDev').value || '0';
+  return $('camText').value.trim();
+}
+function setCameraSource(v){
+  v=String(v??'0');
+  if (v==='win') $('camKind').value='win';
+  else if (/^\d+$/.test(v)) { $('camKind').value='dev'; ensureDev(v); $('camDev').value=v; }
+  else if (/^(https?|rtsp):/.test(v)) { $('camKind').value='url'; $('camText').value=v; }
+  else { $('camKind').value='file'; $('camText').value=v; }
+  camKindChanged();
+}
+function ensureDev(n){ if (![...$('camDev').options].some(o=>o.value===n)) $('camDev').add(new Option('/dev/video'+n, n)); }
+
+// ---------- mode
+function setMode(m){
+  mode=m;
+  document.querySelectorAll('#modeSeg button').forEach(b=>b.classList.toggle('on', b.dataset.mode===m));
+  document.querySelectorAll('.wl').forEach(e=>e.classList.toggle('hide', m!=='wireless'));
+  document.querySelector('.wl-card').classList.toggle('hide', m!=='wireless');
+  $('holdBox').classList.toggle('hide', m==='sim');
+  updateButtons();
+}
+document.querySelectorAll('#modeSeg button').forEach(b=>b.onclick=()=>{
+  const m=b.dataset.mode; if (m===mode) return;
+  // Real robots start with arms only (README safety rule 5); the simulation imitates legs
+  $('imitateLegs').checked = m==='sim';
+  $('holdOk').checked=false; setMode(m);
+});
+
+function settingsFromForm(){
+  return {mode, camera_source:cameraSource(), rotate:$('rotate').value,
+    imitate_legs:$('imitateLegs').checked, balance_filter:$('balanceFilter').checked,
+    leg_stabilize:$('legStabilize').checked, log_data:$('logData').checked,
+    robot_ip:$('robotIp').value.trim(), transport:$('transport').value,
+    crouch_knee_deg:Number($('crouchKnee').value)||80,
+    ssh_target:$('sshTarget').value.trim(), ssh_command:$('sshCmd').value,
+    robot_dir:$('robotDir').value.trim(), receiver_args:$('recvArgs').value.trim(),
+    win_camera_index:Number($('winCamIdx').value)||0, record_fps:Number($('recFps').value)||15};
+}
+function applySettings(s){
+  setCameraSource(s.camera_source); $('rotate').value=s.rotate||'auto';
+  $('imitateLegs').checked=!!s.imitate_legs; $('balanceFilter').checked=s.balance_filter!==false;
+  $('legStabilize').checked=s.leg_stabilize!==false; $('logData').checked=!!s.log_data;
+  $('robotIp').value=s.robot_ip||''; $('transport').value=s.transport||'windows';
+  $('crouchKnee').value=s.crouch_knee_deg||80; $('sshTarget').value=s.ssh_target||'';
+  $('sshCmd').value=s.ssh_command||'ssh'; $('robotDir').value=s.robot_dir||'~/robot_wireless';
+  $('recvArgs').value=s.receiver_args||''; $('winCamIdx').value=s.win_camera_index||0; $('recFps').value=s.record_fps||15;
+  setMode(s.mode||'sim');
+}
+let saveTimer;
+document.addEventListener('change', e=>{
+  if (!settingsLoaded || e.target.closest('.logbar') || e.target.id==='holdOk') return;
+  clearTimeout(saveTimer); saveTimer=setTimeout(()=>api('/api/settings', settingsFromForm()).catch(()=>{}), 400);
+  updateButtons();
+});
+$('camKind').onchange=camKindChanged;
+$('holdOk').onchange=updateButtons; $('robotIp').oninput=updateButtons;
+
+// ---------- buttons
+$('btnStart').onclick=async()=>{
+  const src=cameraSource();
+  if (!src){ toast('Enter a camera URL or video file path'); return; }
+  if (mode!=='sim' && $('imitateLegs').checked && !confirm('Leg imitation on the real robot. Only do this once arms-only runs work. Continue?')) return;
+  await api('/api/run/start', settingsFromForm());
+  toast(mode==='sim' ? 'Simulation starting' : 'Robot starting: it will stand up in a few seconds');
+  if (src==='win' && !status?.procs.camera.running) toast('Now start the Windows camera streamer');
+  poll();
+};
+$('btnStop').onclick=async()=>{ await api('/api/run/stop',{crouch:true}); poll(); };
+$('btnEstop').onclick=async()=>{ await api('/api/run/estop',{}); toast('Torque off'); poll(); };
+$('btnCamStart').onclick=()=>api('/api/camera/start',{index:Number($('winCamIdx').value)||0}).then(r=>toast('Streaming to '+r.wsl_ip)).then(poll);
+$('btnCamStop').onclick=()=>api('/api/camera/stop',{}).then(poll);
+$('btnBagStart').onclick=()=>api('/api/record/bag/start',{}).then(poll);
+$('btnBagStop').onclick=()=>api('/api/record/bag/stop',{}).then(poll);
+$('btnScrStart').onclick=()=>api('/api/record/screen/start',{fps:Number($('recFps').value)||15}).then(poll);
+$('btnScrStop').onclick=()=>api('/api/record/screen/stop',{}).then(poll);
+$('btnRecvStart').onclick=()=>api('/api/receiver/start',settingsFromForm()).then(poll);
+$('btnRecvStop').onclick=()=>{ if (status?.procs.run.running && !confirm('A run is still active. Stopping the receiver turns torque off on the robot. Hold it. Continue?')) return; api('/api/receiver/stop',{}).then(poll); };
+document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>api('/api/tool/start',{name:b.dataset.tool}).then(poll));
+$('btnToolStop').onclick=()=>api('/api/tool/stop',{}).then(poll);
+$('btnClear').onclick=()=>{ logLines=[]; renderLog(); };
+$('logFilter').onchange=renderLog;
+
+function updateButtons(){
+  const s=status, running=s?.procs.run.running, busy=s && ['crouching','stopping'].includes(s.phase);
+  let why='';
+  if (running) why='A run is active.';
+  else if (mode!=='sim' && !$('holdOk').checked) why='Confirm you are holding the robot.';
+  else if (mode==='wireless' && !$('robotIp').value.trim()) why='Enter the robot IP.';
+  $('btnStart').disabled=!!why;
+  $('startHint').textContent=why;
+  $('btnStop').disabled=!running || busy;
+  $('btnStop').textContent = s?.phase==='crouching' ? 'Crouching…' : s?.phase==='stopping' ? 'Stopping…' : (s?.mode==='sim' ? 'Stop' : 'Stop (safe crouch)');
+  const setSt=(id,on,txt)=>{ const e=$(id); e.textContent=on?(txt||'running'):'off'; e.classList.toggle('on',!!on); };
+  if (!s) return;
+  const p=s.procs;
+  setSt('stCamera',p.camera.running,'streaming'); setSt('stBag',p.bag.running,'recording');
+  setSt('stScreen',p.screen.running,'recording'); setSt('stReceiver',p.receiver.running); setSt('stTool',p.tool.running);
+  $('btnCamStart').disabled=p.camera.running || !s.env.wsl; $('btnCamStop').disabled=!p.camera.running;
+  $('btnBagStart').disabled=p.bag.running || !running; $('btnBagStop').disabled=!p.bag.running;
+  $('btnScrStart').disabled=p.screen.running || !s.env.wsl; $('btnScrStop').disabled=!p.screen.running;
+  $('btnRecvStart').disabled=p.receiver.running; $('btnRecvStop').disabled=!p.receiver.running;
+  document.querySelectorAll('[data-tool]').forEach(b=>b.disabled=p.tool.running || (running && s.mode==='wired'));
+  $('btnToolStop').disabled=!p.tool.running;
+  document.querySelectorAll('#modeSeg button').forEach(b=>b.disabled=running);
+}
+
+// ---------- status polling
+const PHASE = {idle:['Idle',''], starting:['Starting',  'warn'], following:['Running','live'], crouching:['Crouching','warn'], stopping:['Stopping','warn']};
+const MODE_NAME = {sim:'simulation', wired:'wired robot', wireless:'wireless robot'};
+async function poll(){
+  try{
+    status = await api('/api/status');
+    const [txt,cls]=PHASE[status.phase]||[status.phase,''];
+    $('phaseText').textContent = txt + (status.mode ? ' · '+MODE_NAME[status.mode] : '') + (status.robot_status ? ' · robot: '+status.robot_status : '');
+    $('phaseDot').className='dot '+cls;
+    const e=status.env, probs=[];
+    if (!e.ros) probs.push('ROS Noetic not found'); if (!e.workspace_built) probs.push('workspace not built (catkin_make)');
+    $('envText').textContent = probs.length ? probs.join(' · ') : (e.wsl?'WSL2':'Ubuntu')+' · ROS ready'+(e.serial?' · U2D2 found':'');
+    $('envDot').className='dot '+(probs.length?'err':'ok');
+    if (!settingsLoaded){
+      (e.cameras||[]).forEach(d=>ensureDev(d.replace('video','')));
+      if (!$('camDev').options.length) ensureDev('0');
+      applySettings(await api('/api/settings')); settingsLoaded=true;
+    }
+    $('recDir').textContent = status.rec_dir || 'none yet';
+    const t=status.telemetry||{}, j=t.joints||{}, deg=v=>v==null?'—':Math.round(Math.abs(v)*57.3)+'°';
+    $('tVolt').textContent = t.volt!=null ? t.volt.toFixed(1)+' V' : '—';
+    $('tVolt').style.color = t.volt!=null && t.volt<6.5 ? 'var(--danger)' : '';
+    $('tTemp').textContent = t.temp!=null ? Math.round(t.temp)+' °C' : '—';
+    $('tTemp').style.color = t.temp!=null && t.temp>60 ? 'var(--danger)' : '';
+    $('tLk').textContent = deg(j.l_knee_joint); $('tRk').textContent = deg(j.r_knee_joint);
+    $('teleSub').textContent = status.procs.run.running ? (t.joints ? 'Live from /robotis_mini topics.' + (status.mode==='sim'?' Voltage and temperature exist on the real robot only.':'') : 'Waiting for joint states…') : 'Live readings appear while a run is active.';
+    const al=status.alerts||[];
+    $('alert').style.display = al.length ? 'block':'none';
+    if (al.length) $('alert').textContent = al[al.length-1].text;
+    updateButtons();
+  }catch(err){
+    $('phaseText').textContent='Panel server not reachable'; $('phaseDot').className='dot err';
+  }
+}
+async function pollLogs(){
+  try{
+    const r=await fetch('/api/logs?since='+lastLog).then(r=>r.json());
+    if (r.lines.length){ lastLog=r.lines[r.lines.length-1].id; logLines.push(...r.lines); if (logLines.length>3000) logLines=logLines.slice(-3000); renderLog(); }
+  }catch(e){}
+}
+function renderLog(){
+  const f=$('logFilter').value, el=$('log');
+  const rows=logLines.filter(l=> !f || (f==='warn' ? (l.level==='warn'||l.level==='error') : l.src===f));
+  el.innerHTML='';
+  const frag=document.createDocumentFragment();
+  for (const l of rows.slice(-1200)){
+    const d=document.createElement('div'); d.className='l '+l.level;
+    d.innerHTML='<span class="t"></span><span class="s"></span><span class="x"></span>';
+    d.children[0].textContent=l.t; d.children[1].textContent=l.src; d.children[2].textContent=l.text;
+    frag.appendChild(d);
+  }
+  el.appendChild(frag);
+  if ($('autoScroll').checked) el.scrollTop=el.scrollHeight;
+}
+// Space bar = safe stop (not while typing). No shortcut for the emergency stop on purpose:
+// an accidental key press must not drop the robot
+document.addEventListener('keydown', e=>{
+  if (e.target.matches('input,select,textarea,button')) return;
+  if (e.key===' ' && !$('btnStop').disabled){ e.preventDefault(); $('btnStop').click(); }
+});
+setMode('sim'); camKindChanged();
+poll(); pollLogs(); setInterval(poll,1000); setInterval(pollLogs,700);
+</script>
+</body>
+</html>
