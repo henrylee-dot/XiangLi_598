@@ -6,6 +6,7 @@
   <arg name="robot_port" default="5700"/>
   <arg name="key" default="mini"/>
   <arg name="transport" default="windows"/>
+  <arg name="robot_log_dir" default="$(env HOME)/XiangLi_598/recordings"/>
   <arg name="camera_source" default="0"/>
   <arg name="rotate" default="0"/>
   <arg name="imitate_legs" default="false"/>
@@ -26,6 +27,7 @@
     <param name="robot_port" value="$(arg robot_port)"/>
     <param name="key" value="$(arg key)" type="str"/>
     <param name="transport" value="$(arg transport)"/>
+    <param name="log_dir" value="$(arg robot_log_dir)" type="str"/>
   </node>
   <node name="pose_imitation" pkg="final_project" type="pose_imitation.py" output="screen">
     <param name="camera_source" value="$(arg camera_source)" type="str"/>

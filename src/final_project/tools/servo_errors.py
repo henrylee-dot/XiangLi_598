@@ -24,7 +24,7 @@ for i in args.reboot:
     result, error = packet.reboot(port, i)
     print('reboot ID %d: %s' % (i, packet.getTxRxResult(result)))
     time.sleep(1.5)
-reader = GroupSyncRead(port, packet, 35, 16)
+reader = GroupSyncRead(port, packet, 24, 27)
 for i in range(1, 17):
     reader.addParam(i)
 ok = sum(reader.txRxPacket() == COMM_SUCCESS for _ in range(20))
@@ -35,8 +35,9 @@ else:
     get = reader.getData
     for i in range(1, 17):
         e = get(i, 50, 1)
-        print('ID %2d  error %d %-28s goal torque %4d  angle %6.1f  load %3.0f%%  %.1f V  %d C' % (
-            i, e, '(' + ', '.join(t for b, t in BITS if e & b) + ')' if e else '', get(i, 35, 2),
+        print('ID %2d  error %d %-28s enabled %d  goal %6.1f  goal torque %4d  angle %6.1f  load %3.0f%%  %.1f V  %d C' % (
+            i, e, '(' + ', '.join(t for b, t in BITS if e & b) + ')' if e else '',
+            get(i, 24, 1), (get(i, 30, 2) - 512) * 0.293, get(i, 35, 2),
             (get(i, 37, 2) - 512) * 0.293, get(i, 41, 2) % 1024 / 10.23,
             get(i, 45, 1) / 10.0, get(i, 46, 1)))
 port.closePort()

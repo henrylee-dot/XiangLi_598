@@ -9,7 +9,7 @@ leg_governor.py (standing up follows the measured knees) and all protection.
     python3 robot_receiver.py [--calibration real_robot_calibration.yaml] [--startup-time 3]
 
 Needs in the same folder: leg_governor.py, motion_smoother.py, stand_up.py,
-mini_joints.py and real_robot_calibration.yaml.
+mini_joints.py, imu_reader.py and real_robot_calibration.yaml.
 Nothing moves until the PC connects. Then:
   checks    all 16 servos answer, none in overload. Any pose is accepted; standing up from
             a full fold is the hardest load (it has tripped the knees' overload protection)
@@ -34,6 +34,8 @@ from dynamixel_sdk import (COMM_SUCCESS, GroupSyncRead, GroupSyncWrite, PacketHa
                            PortHandler)
 
 from leg_governor import LegGovernor, keep_bent
+from imu_reader import Bno055Raw
+from imu_stabilizer import ImuRateStabilizer
 from motion_smoother import MotionSmoother
 from stand_up import StandUp
 from mini_joints import JOINT_NAMES, START_POSES, limits_with_knee
@@ -208,10 +210,26 @@ class Receiver:
             cal = yaml.safe_load(f)
         self.args = args
         self.servos = Servos(cal)
-        self.link = Link(args.port, args.key)
+        self.imu = None
+        self.imu_state = None
+        if args.imu:
+            try:
+                self.imu = Bno055Raw(args.imu_bus, args.imu_addr)
+                log('IMU raw telemetry enabled (no calibration/offset writes, no zeroing)')
+            except OSError as e:
+                self.servos.port.closePort()
+                raise Fault('cannot start BNO055: %s' % e)
+        try:
+            self.link = Link(args.port, args.key)
+        except OSError as e:
+            if self.imu:
+                self.imu.close()
+            self.servos.port.closePort()
+            raise Fault('cannot bind UDP port %d: %s' % (args.port, e))
         self.limits = limits_with_knee(args.max_knee)
         self.status, self.low, self.hot, self.trips = 'waiting', 0, 0, 0
         self.flags, self.next_flags = set(), 0.0
+        self.next_imu_error = 0.0
         self.next_read = self.next_send = self.next_health = 0.0
         self.sent = []  # last goals written, JOINT_NAMES order (logged on the PC)
 
@@ -257,9 +275,28 @@ class Receiver:
 
     def report(self):
         s = self.servos.state
-        self.link.send(dict(status=self.status, sent=self.sent, state={
+        message = dict(status=self.status, sent=self.sent, state={
             n: [round(v['pos'], 4), round(v['load'], 1), v['volt'], v['temp']]
-            for n, v in s.items()}))
+            for n, v in s.items()})
+        if self.imu is not None:
+            if self.imu_state is None:
+                self.sample_imu()
+            if self.imu_state is not None:
+                message['imu'] = self.imu_state
+        self.link.send(message)
+
+    def sample_imu(self):
+        if self.imu is None:
+            return None
+        try:
+            self.imu_state = self.imu.sample()
+        except OSError as e:
+            now = time.monotonic()
+            if now >= self.next_imu_error:
+                self.next_imu_error = now + 2.0
+                log('IMU read failed:', e)
+            self.imu_state = None
+        return self.imu_state
 
     # ---------- session ----------
     def run(self):
@@ -325,6 +362,17 @@ class Receiver:
         self.status = 'starting'
         start = START_POSES[args.start_pose]
         gov = LegGovernor(self.limits, max_rise_speed=args.max_rise_speed)
+        stabilizer = ImuRateStabilizer(
+            self.limits,
+            pitch_axis=args.imu_pitch_axis, pitch_sign=args.imu_pitch_sign,
+            roll_axis=args.imu_roll_axis, roll_sign=args.imu_roll_sign,
+            pitch_kd=args.imu_pitch_kd, roll_kd=args.imu_roll_kd,
+            cutoff=args.imu_cutoff, deadband_rate=args.imu_deadband,
+            max_pitch=args.imu_max_pitch / DEG, max_roll=args.imu_max_roll / DEG,
+            correction_speed=args.imu_correction_speed / DEG,
+            ramp_time=args.imu_ramp_time)
+        if stabilizer.configured:
+            log('IMU stabilizer configured; correction begins after stand-up')
         smoother = MotionSmoother(args.smooth_omega) if args.smooth_omega > 0 else None
         up = StandUp(present, start, gov, rise_time=args.startup_time)
         cmd, stalls, hold = dict(present), 0, False
@@ -333,6 +381,7 @@ class Receiver:
         while not self.link.stop:
             t0 = time.monotonic()
             dt, last = min(t0 - last, 0.1), t0
+            imu_state = self.sample_imu()
             measured = servos.measured()
             quiet = t0 - self.link.last > args.link_timeout
             if quiet != link_lost:
@@ -367,6 +416,14 @@ class Receiver:
             if hold:
                 self.status = 'stalled'
             sent = gov.compensate(cmd, measured, dt) if not hold else cmd
+            gyro = imu_state.get('gyro') if imu_state else None
+            active = up.state == up.DONE and not hold
+            sent = stabilizer.update(sent, cmd, gyro, dt, active)
+            if imu_state is not None:
+                imu_state['stabilizer'] = [
+                    stabilizer.info.get(k, 0.0) for k in (
+                        'measured_roll', 'measured_pitch', 'desired_roll', 'desired_pitch',
+                        'correction_roll', 'correction_pitch')]
             servos.write(sent)
             self.sent = [round(sent[n], 3) for n in JOINT_NAMES]
             self.service()
@@ -392,6 +449,21 @@ def main():
     ap.add_argument('--link-timeout', type=float, default=0.5)
     ap.add_argument('--rate', type=float, default=50.0)
     ap.add_argument('--read-rate', type=float, default=25.0)
+    ap.add_argument('--imu', action='store_true', help='send raw BNO055 telemetry to the PC')
+    ap.add_argument('--imu-bus', type=int, default=1)
+    ap.add_argument('--imu-addr', type=lambda s: int(s, 0), default=0x28)
+    ap.add_argument('--imu-pitch-axis', choices='xyz', default='x')
+    ap.add_argument('--imu-pitch-sign', type=float, choices=(-1.0, 1.0), default=1.0)
+    ap.add_argument('--imu-roll-axis', choices='xyz', default='y')
+    ap.add_argument('--imu-roll-sign', type=float, choices=(-1.0, 1.0), default=1.0)
+    ap.add_argument('--imu-pitch-kd', type=float, default=0.0, help='s; 0 disables pitch correction')
+    ap.add_argument('--imu-roll-kd', type=float, default=0.0, help='s; 0 disables roll correction')
+    ap.add_argument('--imu-cutoff', type=float, default=5.0, help='gyro low-pass cutoff, Hz')
+    ap.add_argument('--imu-deadband', type=float, default=0.02, help='rate error deadband, rad/s')
+    ap.add_argument('--imu-max-pitch', type=float, default=2.0, help='maximum ankle correction, deg')
+    ap.add_argument('--imu-max-roll', type=float, default=1.0, help='maximum hip correction, deg')
+    ap.add_argument('--imu-correction-speed', type=float, default=15.0, help='deg/s')
+    ap.add_argument('--imu-ramp-time', type=float, default=1.0, help='seconds')
     receiver = None
 
     def interrupt(*_):  # closing the SSH window must turn torque off like Ctrl+C
@@ -407,6 +479,8 @@ def main():
         log('exit:', e)
     finally:
         if receiver:
+            if receiver.imu:
+                receiver.imu.close()
             receiver.servos.port.closePort()
 
 

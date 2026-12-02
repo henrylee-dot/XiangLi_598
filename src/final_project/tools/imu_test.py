@@ -3,8 +3,9 @@
 
     python3 imu_test.py [--seconds 5] [--live] [--bus 1] [--addr 0x28]
 
-读芯片 ID、自检和状态，切到 6 轴融合（IMU 模式，不用磁力计），统计姿态、重力和陀螺仪噪声，
-结束后恢复原来的模式。--live 持续显示姿态，用手倾斜机器人看方向，Ctrl+C 结束。
+完全只读地检查芯片 ID、状态、姿态、重力和陀螺仪噪声。程序不会切换工作模式，
+不会写校准值、偏移值或执行任何形式的置零。--live 持续显示传感器原始坐标系下的
+绝对倾角，用手倾斜机器人看方向，Ctrl+C 结束。
 """
 import argparse
 import fcntl
@@ -15,9 +16,8 @@ import sys
 import time
 
 I2C_SLAVE = 0x0703
-CHIP_ID, ACC, GYR, EUL, QUA, GRV, TEMP, CALIB, SELFTEST, STATUS, ERR, UNIT, MODE, PAGE = (
-    0x00, 0x08, 0x14, 0x1A, 0x20, 0x2E, 0x34, 0x35, 0x36, 0x39, 0x3A, 0x3B, 0x3D, 0x07)
-MODE_CONFIG, MODE_IMU = 0x00, 0x08
+CHIP_ID, ACC, GYR, QUA, GRV, TEMP, CALIB, SELFTEST, STATUS, ERR, UNIT, MODE = (
+    0x00, 0x08, 0x14, 0x20, 0x2E, 0x34, 0x35, 0x36, 0x39, 0x3A, 0x3B, 0x3D)
 
 
 class Bno055:
@@ -35,15 +35,8 @@ class Bno055:
                     raise
                 time.sleep(0.002)
 
-    def write(self, reg, value):
-        os.write(self.fd, bytes([reg, value]))
-
     def vec(self, reg, scale, n=3):
         return [v / scale for v in struct.unpack('<%dh' % n, self.read(reg, 2 * n))]
-
-    def mode(self, m):
-        self.write(MODE, m)
-        time.sleep(0.03 if m == MODE_CONFIG else 0.02)
 
 
 def pitch_roll(g):
@@ -64,20 +57,15 @@ def main():
     print('芯片 ID 0x%02X %s' % (cid, '(BNO055)' if cid == 0xA0 else '不是 BNO055!'))
     if cid != 0xA0:
         sys.exit(1)
-    imu.write(PAGE, 0)
     st = imu.read(SELFTEST)[0]
     print('自检 加速度 %s 磁力计 %s 陀螺仪 %s 处理器 %s' % tuple(
         '通过' if st >> i & 1 else '失败' for i in range(4)))
-    old, unit = imu.read(MODE)[0] & 0x0F, imu.read(UNIT)[0]
-    print('原来的模式 0x%02X 单位 0x%02X 状态 %d 错误 %d' % (
-        old, unit, imu.read(STATUS)[0], imu.read(ERR)[0]))
+    mode, unit = imu.read(MODE)[0] & 0x0F, imu.read(UNIT)[0]
+    print('当前模式 0x%02X 单位 0x%02X 状态 %d 错误 %d 温度 %d C' % (
+        mode, unit, imu.read(STATUS)[0], imu.read(ERR)[0], imu.read(TEMP)[0]))
+    if mode < 0x08:
+        print('当前不是融合模式，重力向量和绝对倾角可能无效；只读测试不会改变模式。')
     try:
-        imu.mode(MODE_CONFIG)
-        imu.mode(MODE_IMU)
-        time.sleep(0.6)
-        print('6 轴融合: 状态 %d (5 = 融合运行中) 错误 %d 温度 %d C' % (
-            imu.read(STATUS)[0], imu.read(ERR)[0], imu.read(TEMP)[0]))
-        deg = 1.0 if unit & 0x04 else 16.0  # 欧拉角默认 16 LSB/度
         rows, errors, t0, nxt = [], 0, time.time(), time.time()
         while a.live:  # only what is shown, nothing stored; newest values only
             try:
@@ -99,12 +87,7 @@ def main():
             time.sleep(max(0.0, nxt - time.time()))
     except KeyboardInterrupt:
         print()
-    finally:
-        c = imu.read(CALIB)[0]
-        imu.mode(MODE_CONFIG)
-        if old != MODE_CONFIG:
-            imu.mode(old)
-        print('已恢复模式 0x%02X' % (imu.read(MODE)[0] & 0x0F))
+    c = imu.read(CALIB)[0]
     if a.live or not rows:
         return
     mean = lambda v: sum(v) / len(v)
@@ -120,7 +103,7 @@ def main():
     pr = [pitch_roll(r[1]) for r in rows]
     print('倾角 %.2f / %.2f 度，抖动 %.3f / %.3f 度' % (mean([x[0] for x in pr]), mean([x[1] for x in pr]),
                                                 sd([x[0] for x in pr]), sd([x[1] for x in pr])))
-    print('陀螺仪 零偏 %s 度/s 噪声 %s' % (['%.2f' % mean(col(2, i)) for i in range(3)], ['%.2f' % sd(col(2, i)) for i in range(3)]))
+    print('陀螺仪 静止均值 %s 度/s 噪声 %s' % (['%.2f' % mean(col(2, i)) for i in range(3)], ['%.2f' % sd(col(2, i)) for i in range(3)]))
     qn = [math.sqrt(sum(v * v for v in r[3])) for r in rows]
     print('四元数模长 %.4f（应为 1）' % mean(qn))
     print('不同的重力读数 %d 个 / %d（都一样说明数据没在更新）' % (len(set(tuple(r[1]) for r in rows)), len(rows)))

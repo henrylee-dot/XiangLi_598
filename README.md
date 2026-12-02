@@ -167,32 +167,65 @@ Start-up: read all 16 servos → goals set to the present position → torque on
 
 Plug the U2D2 back into the Orange Pi. It needs Python 3.6+, numpy, PyYAML and dynamixel_sdk, but no ROS. Put these files in one folder (e.g. `~/robot_wireless`):
 
-- from `src/final_project/src/`: `robot_receiver.py`, `leg_governor.py`, `motion_smoother.py`, `stand_up.py`, `mini_joints.py`
+- from `src/final_project/src/`: `robot_receiver.py`, `leg_governor.py`, `motion_smoother.py`, `stand_up.py`, `mini_joints.py`, `imu_reader.py`, `imu_stabilizer.py`
 - from `src/final_project/config/`: `real_robot_calibration.yaml`
 - optional, from `src/final_project/tools/`: `dxl_scan.py`, `servo_errors.py`, `record_pose.py` (they also run on the Orange Pi)
 - if `import serial` fails and the robot has no internet access: copy the `serial` folder from the PC (`/usr/lib/python3/dist-packages/serial`) into the same folder
 
-WSL cannot reach devices on the Windows hotspot, so copy from Windows (example, untested; adjust the distribution name):
+Copy the robot-side files again whenever any of them changes.  From the Ubuntu workspace:
+
+```bash
+cd ~/XiangLi_598
+scp src/final_project/src/{robot_receiver.py,leg_governor.py,motion_smoother.py,stand_up.py,mini_joints.py,imu_reader.py,imu_stabilizer.py} \
+    mini@<robot-ip>:~/robot_wireless/
+scp src/final_project/config/real_robot_calibration.yaml \
+    src/final_project/tools/{servo_errors.py,imu_test.py} \
+    mini@<robot-ip>:~/robot_wireless/
+```
+
+If the virtual machine cannot reach the Windows hotspot, copy from Windows instead
+(adjust the distribution name and paths):
 
 ```powershell
 cd \\wsl$\Ubuntu-20.04\home\<wsl-user>\ws_mini\src\final_project
-scp src/robot_receiver.py src/leg_governor.py src/motion_smoother.py src/stand_up.py src/mini_joints.py config/real_robot_calibration.yaml <user>@<robot-ip>:~/robot_wireless/
+scp src/robot_receiver.py src/leg_governor.py src/motion_smoother.py src/stand_up.py src/mini_joints.py src/imu_reader.py src/imu_stabilizer.py config/real_robot_calibration.yaml <user>@<robot-ip>:~/robot_wireless/
 scp tools/dxl_scan.py tools/servo_errors.py tools/record_pose.py <user>@<robot-ip>:~/robot_wireless/
 ```
 
 ### 8.2 Start order
 
-1. Turn on the PC's hotspot, connect the robot, and find its IP (`hostname -I` on the robot, or the device list of the Windows hotspot). It may change after every reconnect.
-2. SSH into the robot, check the servos with `python3 servo_errors.py` (all should show `error 0`, `goal torque 1023`), and run `cd ~/robot_wireless && python3 robot_receiver.py`. Wait for `waiting for the PC`; torque is off.
-3. Hold the robot and run on the PC:
+1. Connect the Ubuntu PC, phone and Orange Pi to the same Wi-Fi/hotspot. Confirm that the
+   phone and robot have addresses in the same subnet (tested example: phone
+   `192.168.137.124`, robot `192.168.137.138`). Check `ping <robot-ip>` before enabling torque.
+2. On the Orange Pi, find the U2D2 name with `ls -l /dev/ttyUSB*` and make the `port:` in
+   `~/robot_wireless/real_robot_calibration.yaml` match it. Check the servos with
+   `python3 servo_errors.py --port /dev/ttyUSB0` (change the port if needed). All 16 should
+   answer with `error 0`.
+3. Put the robot near its standing pose before startup (both feet flat, torso upright, knees
+   bent about 30--45 degrees), hold it, then run on the Orange Pi:
    ```bash
-   roslaunch final_project remote_imitation.launch robot_ip:=<robot-ip> camera_source:=0 imitate_legs:=true
+   cd ~/robot_wireless
+   python3 robot_receiver.py --imu
    ```
-4. The status goes `checking` → `starting` → `following`; the robot follows you from then on.
+   Wait for `waiting for the PC`; torque is still off. `--imu` starts raw BNO055 telemetry
+   without writing calibration/offset registers and without defining the current pose as zero.
+4. With the robot still supported, run on Ubuntu. For a phone MJPEG camera:
+   ```bash
+   cd ~/XiangLi_598
+   source devel/setup.bash
+   roslaunch final_project remote_imitation.launch \
+       robot_ip:=<robot-ip> transport:=direct \
+       camera_source:="http://<phone-ip>:4747/video" imitate_legs:=true \
+       log_file:="$HOME/XiangLi_598/recordings/frames_test.npz"
+   ```
+5. The status goes `checking` → `starting` → `following`; the robot follows you from then on.
+   Test shallow, slow motions first and keep a hand ready to catch it.
 
 - The default `transport:=windows` forwards UDP through Windows `python.exe`, so Python must be installed on Windows. On native Ubuntu use `transport:=direct`.
 - The UDP port (`5700`) and key (`mini`) must match on both sides. Traffic is not encrypted: use your own hotspot or a trusted network.
-- If the phone camera is also on the Windows hotspot, WSL probably cannot reach it either (inferred, untested). Use the laptop camera, `win`, or a video file.
+- A phone camera should use its local Wi-Fi address, not a VPN/cellular address.  Use 640x480
+  at 15--20 fps if 720p is delayed.  Large or repeated `no reply from the robot` gaps must be
+  fixed before testing leg motion.
 - With `camera_source:=win`, also pass `rotate:=180` if the image is upside down (this launch file defaults to 0).
 
 ### 8.3 Robot status
@@ -211,7 +244,9 @@ scp tools/dxl_scan.py tools/servo_errors.py tools/record_pose.py <user>@<robot-i
 - PC program crashed: a new one can take over after 2 s, or hold the robot and press Ctrl+C on the robot side to turn torque off.
 - Ctrl+C on the PC: torque off, the receiver goes back to waiting.
 - Ctrl+C on the robot, or closing the SSH window: torque off and exit.
-- Every run is logged to `~/ws_mini/recordings/robot_<date>_<time>.csv` (position, load, voltage, temperature, goals sent to the servos, goals from the PC).
+- Wireless runs are logged by default to
+  `~/XiangLi_598/recordings/robot_<date>_<time>.csv` (position, load, voltage, temperature,
+  goals and IMU telemetry). `log_file:=...npz` separately records camera/pose timing.
 
 ## 9. Parameters
 
@@ -237,10 +272,15 @@ scp tools/dxl_scan.py tools/servo_errors.py tools/record_pose.py <user>@<robot-i
 | `robot_ip` | – | – | required | Robot address |
 | `robot_port`, `key` | – | – | 5700, mini | Must match the robot |
 | `transport` | – | – | windows | `windows` or `direct` |
+| `robot_log_dir` | – | – | `~/XiangLi_598/recordings` | Wireless servo/IMU CSV directory |
 
 "–" means the launch file has no such argument; the simulation limits the knees to 90° and starts crouched. In wireless mode `max_knee` and `start_pose` must match the robot side.
 
 **`robot_receiver.py` options**: `--port 5700`, `--key mini`, `--calibration <file>`, `--start-pose stand`, `--startup-time 3`, `--min-knee 30` (deg), `--max-knee 2.25`, `--max-speed 2.0`, `--max-rise-speed 0.6`, `--smooth-omega 25` (0 = off), `--min-voltage 6.3`, `--link-timeout 0.5`, `--rate 50`, `--read-rate 25`.
+
+Add `--imu` on the robot to send BNO055 telemetry. The PC publishes raw SI-unit samples on `/robotis_mini/imu` (`sensor_msgs/Imu`, sensor axes) and the two accelerometer-derived sensor-frame tilt angles on `/robotis_mini/imu_tilt` (radians). Robot CSV logs add `imu_ax..imu_gz` and `imu_tilt_a/b`. These axes are deliberately not mapped to robot forward/left until the fixed mounting orientation is measured. IMU startup selects raw AMG sampling and shutdown restores the previous mode; calibration and offset registers are never written, and no pose is used as zero.
+
+The local rate stabilizer is disabled by default (`--imu-pitch-kd 0 --imu-roll-kd 0`). After the fixed sensor mapping has been measured, select each robot axis with `--imu-pitch-axis/--imu-roll-axis x|y|z` and its direction with `--imu-pitch-sign/--imu-roll-sign -1|1`, then raise the two `kd` values from zero. The controller compares planned and measured torso angular velocity, low-pass filters it (`--imu-cutoff 5`), applies a deadband (`--imu-deadband 0.02` rad/s), and limits corrections with `--imu-max-pitch 2`, `--imu-max-roll 1` (degrees), `--imu-correction-speed 15` (degrees/s), and `--imu-ramp-time 1` (s). `/robotis_mini/imu_stabilizer` reports measured roll/pitch rates, planned roll/pitch rates, and roll/pitch corrections in radians or radians/s, in that order.
 
 ## 10. How it works
 
@@ -319,7 +359,7 @@ robotis_mini_mujoco/.venv/bin/python3 ../../final_project/tools/test_balance_fil
 | Stops on low voltage | Charge the battery or use a 7.5 V adapter |
 | `no reply from the robot` / `no reply` | Check the IP, network, `robot_receiver.py`, port and key |
 | `the Windows helper stopped` | Check that `python.exe` runs from WSL |
-| No CSV in wireless mode | `mkdir -p ~/ws_mini/recordings` |
+| No CSV in wireless mode | Check/create `robot_log_dir` (default `~/XiangLi_598/recordings`) |
 
 ## 14. Known limitations
 
@@ -328,7 +368,9 @@ robotis_mini_mujoco/.venv/bin/python3 ../../final_project/tools/test_balance_fil
 3. Bending at the waist is not imitated, and the arms cannot do "upper arm down, forearm forward".
 4. Knees stop at 90° in simulation and about 129° on the real robot, so deep squats differ.
 5. The midterm reports in `src/final_project/docs/` describe the state of October 31; where they differ, this README applies.
-6. The BNO055 (I2C bus 1, address 0x28) works, checked with `imu_test.py` on 2026-12-01, but the control does not use it yet. The head camera is not used either.
+6. The BNO055 (I2C bus 1, address 0x28) works and raw telemetry is integrated. Angular-rate
+   feedback exists but remains disabled until the fixed sensor axes/signs are measured; the
+   default gains are zero. The head camera is not used.
 7. In simulation of the real-robot control, lifting a leg right after a deep squat is borderline: it fell in 1 of 2 test runs with the current torso leveling limit.
 8. On the real robot the leg servos see about 5 V while the knees push hard, with 6.7 V or more still at the arm servos (measured 2026-11-30). Standing up from a full squat can stall for lack of knee torque; check the leg cables and supply.
 
@@ -339,6 +381,7 @@ robotis_mini_mujoco/.venv/bin/python3 ../../final_project/tools/test_balance_fil
 | 10-31 | a6068ec, 9bfb843, 4c4b69a, 2a59cfb | First version: simulation, wired robot, README |
 | 11-27 | 52d7549 | Phone / network camera, image rotation |
 | 11-27 | e1c971d, 0684e44 | Robot-style squat, full-squat pose, stance detection, servo monitor |
+| 12-01 | kiko | Read-only BNO055 telemetry, bounded rate-feedback controller (off by default), ROS IMU topics, wireless CSV logging and updated phone-camera/Orange-Pi instructions |
 | 11-27 | 82b21d5 | Arm stabilization, catkin import fix |
 | 11-27 | b847231 | Both legs update together or hold |
 | 11-29 | 90efac3 | Stand-up control, video input, servo-loss protection |
