@@ -50,7 +50,7 @@ TOOL_SCRIPTS = {'dxl_scan': 'dxl_scan.py', 'servo_errors': 'servo_errors.py',
 DEFAULT_SETTINGS = {
     'mode': 'sim', 'camera_source': '0', 'rotate': 'auto', 'imitate_legs': True,
     'balance_filter': True, 'leg_stabilize': True, 'log_data': False,
-    'robot_ip': '', 'transport': 'windows' if IS_WSL else 'direct',
+    'robot_ip': '', 'robot_user': 'mini', 'transport': 'windows' if IS_WSL else 'direct',
     'crouch_knee_deg': 80, 'win_camera_index': 0, 'record_fps': 15,
     'ssh_target': '', 'ssh_command': 'ssh.exe' if IS_WSL else 'ssh',
     'robot_dir': '~/robot_wireless', 'receiver_args': '',
@@ -425,7 +425,11 @@ class Panel:
         extra = str(o.get('receiver_args', '')).strip()
         if extra and not re.match(r'^[\w.\-= ]+$', extra):
             raise ValueError('receiver options may only contain letters, digits, - . = and spaces')
-        remote = 'cd %s && exec python3 -u robot_receiver.py %s' % (rdir, extra)
+        # A command run over SSH does not read the login scripts, so load ROS first: the
+        # robot's dynamixel_sdk is installed in its catkin workspace
+        env = ('for f in /opt/ros/*/setup.bash ~/catkin_ws/devel/setup.bash; '
+               'do [ -f "$f" ] && . "$f"; done; ')
+        remote = env + 'cd %s && exec python3 -u robot_receiver.py %s' % (rdir, extra)
         argv = [ssh, '-tt', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', target, remote]
         LOG.add('panel', '$ ' + ' '.join(shlex.quote(a) for a in argv), 'cmd')
         self.procs['receiver'] = Proc('receiver', argv, stdin=True)

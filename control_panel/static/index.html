@@ -132,14 +132,11 @@ details summary{cursor:pointer;color:var(--muted);font-size:13px;margin-top:12px
           <option value="180">180°</option><option value="270">270°</option>
         </select>
       </label>
-      <label class="f wl">Robot IP
-        <input type="text" id="robotIp" placeholder="e.g. 192.168.137.42">
+      <label class="f wl">Robot username
+        <input type="text" id="robotUser" placeholder="mini">
       </label>
-      <label class="f wl">Network path
-        <select id="transport">
-          <option value="windows">Through Windows (WSL2 + Windows hotspot)</option>
-          <option value="direct">Direct UDP (native Ubuntu)</option>
-        </select>
+      <label class="f wl">Robot IP
+        <input type="text" id="robotIp" placeholder="e.g. 192.168.137.138">
       </label>
     </div>
     <div class="toggles">
@@ -168,10 +165,15 @@ details summary{cursor:pointer;color:var(--muted);font-size:13px;margin-top:12px
 
   <section class="card wl-card">
     <h2>Robot receiver <span class="pill" style="font-weight:500">wireless only</span></h2>
-    <p class="sub">Starts <code>robot_receiver.py</code> on the Orange Pi over SSH. Start it before the wireless run. Needs SSH key login (no password prompt).</p>
-    <div class="grid">
-      <label class="f">Robot login
-        <input type="text" id="sshTarget" placeholder="user@192.168.137.42">
+    <p class="sub">Starts <code>robot_receiver.py</code> on the robot (username and IP from the Run card). Start it before the wireless run. Needs SSH key login (no password prompt).</p>
+    <details>
+      <summary>Advanced (usually leave as is)</summary>
+    <div class="grid" style="margin-top:10px">
+      <label class="f">Network path
+        <select id="transport">
+          <option value="windows">Through Windows (WSL2 + Windows hotspot)</option>
+          <option value="direct">Direct UDP (native Ubuntu)</option>
+        </select>
       </label>
       <label class="f">SSH program
         <select id="sshCmd">
@@ -183,9 +185,10 @@ details summary{cursor:pointer;color:var(--muted);font-size:13px;margin-top:12px
         <input type="text" id="robotDir" placeholder="~/robot_wireless">
       </label>
       <label class="f">Extra options
-        <input type="text" id="recvArgs" placeholder="e.g. --start-pose stand">
+        <input type="text" id="recvArgs" placeholder="e.g. --imu">
       </label>
     </div>
+    </details>
     <div class="actions">
       <button id="btnRecvStart">Start receiver</button>
       <button id="btnRecvStop">Stop receiver</button>
@@ -273,26 +276,35 @@ async function api(path, body){
 }
 
 // ---------- camera source
-const CAM_PLACEHOLDER = {url:'http://192.168.1.20:4747/video', file:'/mnt/c/Users/me/Videos/dance.mp4'};
+const CAM_PLACEHOLDER = {url:'e.g. 100.110.168.137', file:'/mnt/c/Users/me/Videos/dance.mp4'};
+// Phone: only the IP is typed; DroidCam serves http://<ip>:4747/video. A full URL also works
+const PHONE_URL = /^https?:\/\/([\d.]+):4747\/video$/;
+function phoneUrl(t){ return /^[\d.]+$/.test(t) ? 'http://'+t+':4747/video' : t; }
 function camKindChanged(){
   const k=$('camKind').value, dev=k==='dev', txt=k==='url'||k==='file';
   $('camDev').classList.toggle('hide', !dev);
   $('camText').classList.toggle('hide', !txt);
   $('camValWrap').classList.toggle('hide', k==='win');
-  $('camValWrap').firstChild.textContent = dev ? 'Device' : k==='url' ? 'Stream URL' : 'Video file path';
+  $('camValWrap').firstChild.textContent = dev ? 'Device' : k==='url' ? 'Phone IP' : 'Video file path';
   if (txt) $('camText').placeholder = CAM_PLACEHOLDER[k];
 }
 function cameraSource(){
   const k=$('camKind').value;
   if (k==='win') return 'win';
   if (k==='dev') return $('camDev').value || '0';
-  return $('camText').value.trim();
+  const t=$('camText').value.trim().replace(/^"(.*)"$/, '$1');  // "Copy as path" adds quotes
+  return k==='url' ? phoneUrl(t) : winPath(t);
+}
+// The run happens in WSL: C:\Users\me\a.mp4 -> /mnt/c/Users/me/a.mp4
+function winPath(t){
+  const m=t.match(/^([A-Za-z]):[\\\/](.*)$/);
+  return m ? '/mnt/'+m[1].toLowerCase()+'/'+m[2].replace(/\\/g,'/') : t;
 }
 function setCameraSource(v){
   v=String(v??'0');
   if (v==='win') $('camKind').value='win';
   else if (/^\d+$/.test(v)) { $('camKind').value='dev'; ensureDev(v); $('camDev').value=v; }
-  else if (/^(https?|rtsp):/.test(v)) { $('camKind').value='url'; $('camText').value=v; }
+  else if (/^(https?|rtsp):/.test(v)) { $('camKind').value='url'; const m=v.match(PHONE_URL); $('camText').value=m?m[1]:v; }
   else { $('camKind').value='file'; $('camText').value=v; }
   camKindChanged();
 }
@@ -315,12 +327,14 @@ document.querySelectorAll('#modeSeg button').forEach(b=>b.onclick=()=>{
 });
 
 function settingsFromForm(){
-  return {mode, camera_source:cameraSource(), rotate:$('rotate').value,
+  const rot=$('rotate').value, user=$('robotUser').value.trim()||'mini', ip=$('robotIp').value.trim();
+  return {mode, camera_source:cameraSource(),
+    rotate: rot==='auto' && $('camKind').value==='url' ? '90' : rot,  // a phone held upright
     imitate_legs:$('imitateLegs').checked, balance_filter:$('balanceFilter').checked,
     leg_stabilize:$('legStabilize').checked, log_data:$('logData').checked,
     robot_ip:$('robotIp').value.trim(), transport:$('transport').value,
     crouch_knee_deg:Number($('crouchKnee').value)||80,
-    ssh_target:$('sshTarget').value.trim(), ssh_command:$('sshCmd').value,
+    robot_user:user, ssh_target: ip ? user+'@'+ip : '', ssh_command:$('sshCmd').value,
     robot_dir:$('robotDir').value.trim(), receiver_args:$('recvArgs').value.trim(),
     win_camera_index:Number($('winCamIdx').value)||0, record_fps:Number($('recFps').value)||15};
 }
@@ -329,7 +343,7 @@ function applySettings(s){
   $('imitateLegs').checked=!!s.imitate_legs; $('balanceFilter').checked=s.balance_filter!==false;
   $('legStabilize').checked=s.leg_stabilize!==false; $('logData').checked=!!s.log_data;
   $('robotIp').value=s.robot_ip||''; $('transport').value=s.transport||'windows';
-  $('crouchKnee').value=s.crouch_knee_deg||80; $('sshTarget').value=s.ssh_target||'';
+  $('crouchKnee').value=s.crouch_knee_deg||80; $('robotUser').value=s.robot_user||'mini';
   $('sshCmd').value=s.ssh_command||'ssh'; $('robotDir').value=s.robot_dir||'~/robot_wireless';
   $('recvArgs').value=s.receiver_args||''; $('winCamIdx').value=s.win_camera_index||0; $('recFps').value=s.record_fps||15;
   setMode(s.mode||'sim');
@@ -374,6 +388,7 @@ function updateButtons(){
   if (running) why='A run is active.';
   else if (mode!=='sim' && !$('holdOk').checked) why='Confirm you are holding the robot.';
   else if (mode==='wireless' && !$('robotIp').value.trim()) why='Enter the robot IP.';
+  else if ($('camKind').value==='url' && !$('camText').value.trim()) why='Enter the phone IP.';
   $('btnStart').disabled=!!why;
   $('startHint').textContent=why;
   $('btnStop').disabled=!running || busy;
